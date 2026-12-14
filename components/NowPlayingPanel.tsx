@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { displayTime } from "../lib/demoTracks";
 import { getDemoLyrics, currentLyricIndex } from "../lib/demoLyrics";
-import { studio, tracksFor } from "../lib/musicProvider";
+import { studio, type PlayableTrack } from "../lib/musicProvider";
 import { musicHref } from "../lib/musicNavigation";
 import AlbumArt from "./AlbumArt";
 import { useMusic, usePlayback, type Panel } from "./MusicState";
@@ -125,7 +125,7 @@ export function PlayerBar() {
             <small>{current.artist}</small>
           </span>
         </button>
-        <Favorite id={current.id} />
+        {studio.resolve(current.id) && <Favorite id={current.id} />}
       </div>
       <div className="play-center">
         <Transport />
@@ -171,11 +171,11 @@ export function Waveform() {
   const { current, engine } = useMusic();
   const { time } = usePlayback();
   const [result, setResult] = useState<{ id: string; values: number[] }>();
-  const url = studio.resolve(current.id)?.peaks;
+  const url = engine.source(current.id)?.peaks;
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal })
+    fetch(url, { signal: controller.signal, credentials: "omit", redirect: "error" })
       .then((r) => r.json())
       .then((data) => {
         if (!Array.isArray(data) || !data.every((v) => typeof v === "number" && v >= 0 && v <= 100))
@@ -187,6 +187,7 @@ export function Waveform() {
       });
     return () => controller.abort();
   }, [url, current.id]);
+  if (!url) return <p className="muted">이 곡을 더 이상 재생할 수 없어요.</p>;
   if (result?.id !== current.id) return <output className="muted">파형을 불러오는 중…</output>;
   if (!result.values.length) return <p className="muted">이 곡의 파형을 불러올 수 없어요.</p>;
   const values = result.values.map((value, index) => ({ x: index * 3, value }));
@@ -215,28 +216,34 @@ function Queue() {
   const position = order.indexOf(current.id);
   return (
     <div className="queue">
-      {tracksFor(order).map((t, i) => (
-        <div key={t.id} className={`queue-item${t.id === current.id ? " active" : ""}`}>
-          {i === 0 && position > 0 && <h3>이전 곡</h3>}
-          {i === position && <h3>현재 곡</h3>}
-          {i === position + 1 && <h3>다음 곡</h3>}
-          <button type="button" onClick={() => (t.id === current.id ? engine.toggle() : engine.choose(t.id))}>
-            <AlbumArt track={t} />
-            <span className="byline">
-              <strong>{t.title}</strong>
-              <small>{t.artist}</small>
-            </span>
-            <time>{displayTime(t.duration)}</time>
-          </button>
-          {t.id !== current.id ? (
-            <IconButton label={`${t.title} 대기열에서 삭제`} onClick={() => engine.remove(t.id)}>
-              <X size={16} />
-            </IconButton>
-          ) : (
-            <AudioLines size={18} />
-          )}
-        </div>
-      ))}
+      {order
+        .map(engine.track)
+        .filter((t): t is PlayableTrack => !!t)
+        .map((t, i) => (
+          <div key={t.id} className={`queue-item${t.id === current.id ? " active" : ""}`}>
+            {i === 0 && position > 0 && <h3>이전 곡</h3>}
+            {i === position && <h3>현재 곡</h3>}
+            {i === position + 1 && <h3>다음 곡</h3>}
+            <button
+              type="button"
+              onClick={() => (t.id === current.id ? engine.toggle() : engine.choose(t.id))}
+            >
+              <AlbumArt track={t} />
+              <span className="byline">
+                <strong>{t.title}</strong>
+                <small>{t.artist}</small>
+              </span>
+              <time>{displayTime(t.duration)}</time>
+            </button>
+            {t.id !== current.id ? (
+              <IconButton label={`${t.title} 대기열에서 삭제`} onClick={() => engine.remove(t.id)}>
+                <X size={16} />
+              </IconButton>
+            ) : (
+              <AudioLines size={18} />
+            )}
+          </div>
+        ))}
       {position === order.length - 1 && <p className="muted">대기열의 마지막 곡이에요.</p>}
     </div>
   );
@@ -262,11 +269,11 @@ function Lyrics() {
       ))}
     </div>
   ) : (
-    <Empty>이 연주곡에는 자막이 없어요.</Empty>
+    <Empty>이 곡에는 자막이 없어요.</Empty>
   );
 }
 export function NowPlayingPanel() {
-  const { panel, setPanel, current, setPopup } = useMusic();
+  const { panel, setPanel, current, setPopup, engine } = useMusic();
   return (
     <aside className="panel" aria-label="재생 상세">
       <div className="section-head">
@@ -289,11 +296,9 @@ export function NowPlayingPanel() {
           <AlbumArt className="big-cover" track={current} />
           <div className="section-head">
             <h2>{current.title}</h2>
-            <Favorite id={current.id} />
+            {studio.resolve(current.id) && <Favorite id={current.id} />}
           </div>
-          <p className="muted">
-            {current.artist} · {current.album}
-          </p>
+          <p className="muted">{[current.artist, current.album].filter(Boolean).join(" · ")}</p>
           {panel === "lyrics" ? (
             <Lyrics />
           ) : (
@@ -301,20 +306,30 @@ export function NowPlayingPanel() {
               <Waveform />
               <Timeline />
               <p>
-                {current.genre} · {current.bpm} BPM · {displayTime(current.duration)}
+                {[current.genre, current.bpm && `${current.bpm} BPM`, displayTime(current.duration)]
+                  .filter(Boolean)
+                  .join(" · ")}
               </p>
-              <p className="muted">{studio.resolve(current.id)?.license}</p>
-              <a href={musicHref("track", current.id)} onClick={() => setPanel(null)} className="secondary">
-                곡 상세 정보
-              </a>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setPopup({ kind: "add", id: current.id })}
-              >
-                <PlusCircle size={17} />
-                플레이리스트에 추가
-              </button>
+              <p className="muted">{engine.source(current.id)?.license}</p>
+              {studio.resolve(current.id) && (
+                <>
+                  <a
+                    href={musicHref("track", current.id)}
+                    onClick={() => setPanel(null)}
+                    className="secondary"
+                  >
+                    곡 상세 정보
+                  </a>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setPopup({ kind: "add", id: current.id })}
+                  >
+                    <PlusCircle size={17} />
+                    플레이리스트에 추가
+                  </button>
+                </>
+              )}
             </>
           )}
         </>
@@ -333,11 +348,9 @@ export function FullPlayer() {
         <div className="section-head">
           <div>
             <h2>{current.title}</h2>
-            <p className="muted">
-              {current.artist} · {current.album}
-            </p>
+            <p className="muted">{[current.artist, current.album].filter(Boolean).join(" · ")}</p>
           </div>
-          <Favorite id={current.id} />
+          {studio.resolve(current.id) && <Favorite id={current.id} />}
         </div>
         <Timeline />
         <Transport />
@@ -365,9 +378,11 @@ export function FullPlayer() {
           <>
             <Waveform />
             <p>
-              {current.genre} · {current.bpm} BPM · {displayTime(current.duration)}
+              {[current.genre, current.bpm && `${current.bpm} BPM`, displayTime(current.duration)]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
-            <p className="muted">{studio.resolve(current.id)?.license}</p>
+            <p className="muted">{engine.source(current.id)?.license}</p>
             <button type="button" className="secondary" onClick={() => engine.seek(0)}>
               <RotateCcw size={16} />
               {running ? "처음부터 재생" : "처음으로"}

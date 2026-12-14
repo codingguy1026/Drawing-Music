@@ -38,6 +38,7 @@ import { useMusic, usePlayback } from "./MusicState";
 import AlbumArt, { Artwork } from "./AlbumArt";
 import { WaveView } from "./NowPlayingPanel";
 import VibeDiscovery from "./VibeDiscovery";
+import { DmeCatalog } from "./DmeCatalog";
 import ListeningRooms from "./ListeningRooms";
 
 type Collection = (typeof mixes)[number];
@@ -266,14 +267,14 @@ function PlayListButton({ ids }: { ids: string[] }) {
   );
 }
 function SearchView() {
-  const { route, term, setTerm } = useMusic();
+  const { route, term, setTerm, dme } = useMusic();
   const [genre, setGenre] = useState("");
   const [mood, setMood] = useState("");
   const results = searchTracks(term, genre, mood);
   const filter = (field: "genre" | "mood", label: string, value: string, set: (v: string) => void) => (
     <div className="chips">
       <span>{label}</span>
-      {["", ...new Set(DEMO_TRACKS.map((t) => t[field]))].map((item) => (
+      {["", ...new Set([...DEMO_TRACKS, ...(dme?.tracks ?? [])].map((t) => t[field]).filter(Boolean))].map((item) => (
         <button type="button" key={item} aria-pressed={value === item} onClick={() => set(item)}>
           {item || "전체"}
         </button>
@@ -288,9 +289,10 @@ function SearchView() {
         {filter("genre", "장르", genre, setGenre)}
         {filter("mood", "분위기", mood, setMood)}
       </div>
+      <DmeCatalog genre={genre} mood={mood} />
       <div className="section-head">
         <h2>
-          {term.trim() ? `‘${term.trim()}’ 검색 결과` : "전체 트랙"} <small>{results.length}곡</small>
+          {dme ? "Drawing Studio · " : ""}{term.trim() ? `‘${term.trim()}’ 검색 결과` : "전체 트랙"} <small>{results.length}곡</small>
         </h2>
         <PlayListButton ids={results.map((t) => t.id)} />
       </div>
@@ -581,9 +583,11 @@ function TrackDetail() {
 function Rooms() {
   const { current, engine } = useMusic();
   const { time, status } = usePlayback();
+  const demo = findTrack(current.id);
+  if (!demo) return <Empty action={goDiscover}>함께 듣기는 Drawing Studio 데모만 지원해요.</Empty>;
   return (
     <ListeningRooms
-      track={current}
+      track={demo}
       progress={time}
       playing={status === "playing"}
       onRemotePlayback={engine.syncRoom}

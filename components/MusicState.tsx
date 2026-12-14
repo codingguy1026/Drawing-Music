@@ -10,7 +10,7 @@ import {
 } from "react";
 import { AudioEngine } from "../lib/audioEngine";
 import { loadLibrary, storeLibrary, type Library } from "../lib/library";
-import { findTrack } from "../lib/musicProvider";
+import { DmeProvider, type DmeQuality } from "../lib/dmeProvider";
 import { parseRoute, type Route } from "../lib/musicNavigation";
 import { DEMO_TRACKS } from "../lib/demoTracks";
 import type { PortablePlaylist } from "./PlaylistTransfer";
@@ -39,7 +39,7 @@ function useWorkspace(account: string | null) {
     () =>
       new AudioEngine(
         (id) =>
-          setLibrary((old) =>
+          studio.resolve(id) && setLibrary((old) =>
             old.recent[0] === id
               ? old
               : { ...old, recent: [id, ...old.recent.filter((x) => x !== id)].slice(0, 8) },
@@ -59,7 +59,41 @@ function useWorkspace(account: string | null) {
     () => engine.read().status,
     () => "paused" as const,
   );
-  const current = findTrack(id) ?? DEMO_TRACKS[0];
+  const current = engine.track(id) ?? DEMO_TRACKS[0];
+  const [dme, setDme] = useState<DmeProvider | null>(null);
+  const [dmeError, setDmeError] = useState(false);
+  const [quality, setQuality] = useState<DmeQuality>("standard");
+  useEffect(() => {
+    const origin = process.env.NEXT_PUBLIC_DME_ORIGIN;
+    if (!origin) return;
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 10000);
+    DmeProvider.load(origin, { signal: controller.signal })
+      .then((provider) => {
+        if (!active) return;
+        engine.attach(provider);
+        setDme(provider);
+      })
+      .catch(() => {
+        if (active) setDmeError(true);
+      })
+      .finally(() => window.clearTimeout(timer));
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [engine]);
+  function selectQuality(value: DmeQuality) {
+    if (!dme || quality === value) return;
+    dme.setQuality(value);
+    setQuality(value);
+    const playback = engine.read();
+    if (dme.resolve(playback.id) && ["playing", "loading"].includes(playback.status)) {
+      engine.play(playback.id, playback.time);
+    }
+  }
   const running = status === "playing" || status === "loading";
   const search = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLElement>(null);
@@ -153,6 +187,7 @@ function useWorkspace(account: string | null) {
       playlists: old.playlists.map((p) => (p.id === listId ? { ...p, ...changes } : p)),
     }));
   return {
+    dme, dmeError, quality, selectQuality,
     engine,
     library,
     setLibrary,

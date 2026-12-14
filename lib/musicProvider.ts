@@ -2,14 +2,18 @@ import { DEMO_TRACKS, type DemoTrack } from "./demoTracks.ts";
 
 export interface PlaybackSource {
   url: string;
+  crossOrigin?: "anonymous";
   peaks?: string;
   origin: string;
   license: string;
   allowed: { stream: boolean; group: boolean; download: boolean };
 }
 
+// A remote recording need not contain a Studio score or an editorial tempo.
+export type PlayableTrack = Omit<DemoTrack, "notes" | "bpm"> & { bpm?: number; coverUrl?: string };
+
 export interface MusicProvider {
-  readonly tracks: readonly DemoTrack[];
+  readonly tracks: readonly PlayableTrack[];
   resolve(id: string): PlaybackSource | null;
 }
 
@@ -76,8 +80,16 @@ export const albums = Array.from(new Set(DEMO_TRACKS.map((t) => t.album)), (name
   return { id: tracks[0].id, name, description: tracks[0].artist, trackIds: tracks.map((t) => t.id) };
 });
 export function searchTracks(term: string, genre = "", mood = "") {
+  return matchingTracks(DEMO_TRACKS, term, genre, mood);
+}
+export function matchingTracks<T extends PlayableTrack>(
+  tracks: readonly T[],
+  term: string,
+  genre = "",
+  mood = "",
+) {
   const keywords = term.trim().toLocaleLowerCase().split(/\s+/);
-  return DEMO_TRACKS.filter((t) => {
+  return tracks.filter((t) => {
     const text = [t.title, t.artist, t.album, t.genre, t.mood].join(" ").toLocaleLowerCase();
     return (
       (!genre || t.genre === genre) &&

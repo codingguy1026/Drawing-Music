@@ -18,6 +18,7 @@ const actions = [
 export class AudioEngine {
   private provider: MusicProvider;
   private ids: string[];
+  private additional?: MusicProvider;
   private audio?: HTMLAudioElement;
   private context?: AudioContext;
   private master?: GainNode;
@@ -37,6 +38,17 @@ export class AudioEngine {
     this.storageError = storageError;
     this.snapshot = { ...restorePlayer(null, this.ids), status: "paused", error: "" };
   }
+  // An optional, account-local catalog can arrive after mount. Keep the same audio
+  // element, playlist and saved Studio state when it arrives or is unavailable.
+  attach(provider: MusicProvider) {
+    if (this.additional || provider.tracks.some((track) => this.ids.includes(track.id))) {
+      throw new Error("Catalog already attached or ID collision");
+    }
+    this.additional = provider;
+  }
+  track = (id: string) =>
+    this.provider.tracks.find((t) => t.id === id) ?? this.additional?.tracks.find((t) => t.id === id);
+  source = (id: string) => this.provider.resolve(id) ?? this.additional?.resolve(id) ?? null;
   read = () => this.snapshot;
   subscribe = (callback: () => void) => {
     this.subscribers.add(callback);
@@ -51,7 +63,7 @@ export class AudioEngine {
   }
 
   private save = () => {
-    if (!this.storageEnabled) return;
+    if (!this.storageEnabled || !this.ids.includes(this.snapshot.id)) return;
     const { id, original, order, shuffled, repeat, volume, muted, time } = this.snapshot;
     try {
       localStorage.setItem(
@@ -102,12 +114,12 @@ export class AudioEngine {
     };
   };
   private duration(id: string) {
-    return this.provider.tracks.find((t) => t.id === id)?.duration ?? 0;
+    return this.track(id)?.duration ?? 0;
   }
   private syncMedia() {
     if (typeof navigator === "undefined" || !navigator.mediaSession) return;
     const { id, time, status } = this.snapshot;
-    const track = this.provider.tracks.find((t) => t.id === id);
+    const track = this.track(id);
     if (!track) return;
     const session = navigator.mediaSession;
     try {
@@ -116,7 +128,7 @@ export class AudioEngine {
           title: track.title,
           artist: track.artist,
           album: track.album,
-          artwork: [{ src: art(track.artwork), type: "image/webp" }],
+          artwork: [{ src: track.coverUrl ?? art(track.artwork), type: "image/webp" }],
         });
       }
       session.playbackState = status === "playing" ? "playing" : "paused";
@@ -215,7 +227,7 @@ export class AudioEngine {
   }
   play = (id = this.snapshot.id, position = this.snapshot.time) => {
     const cmd = ++this.command;
-    const source = this.provider.resolve(id);
+    const source = this.source(id);
     if (!source?.allowed.stream) {
       this.fail();
       return;
@@ -230,7 +242,10 @@ export class AudioEngine {
     this.update({ id, time, status: "loading", error: "" });
     try {
       const audio = this.audio ?? this.makeAudio();
-      if (replace) audio.src = source.url;
+      if (replace) {
+        audio.crossOrigin = source.crossOrigin ?? null;
+        audio.src = source.url;
+      }
       if (replace || Math.abs(audio.currentTime - time) > 0.1) audio.currentTime = time;
       if (this.context?.state === "suspended") {
         void this.context.resume().catch((error) => {
@@ -267,10 +282,11 @@ export class AudioEngine {
     if (this.snapshot.status === "playing" || this.snapshot.status === "loading") this.pause();
     else this.play();
   };
-  start = (id: string, ids = this.ids) => {
-    const original = [...new Set(ids.filter((item) => this.ids.includes(item)))];
+  start = (id: string, ids?: string[]) => {
+    const candidates = ids ?? (this.ids.includes(id) ? this.ids : this.additional?.tracks.map((t) => t.id) ?? []);
+    const original = [...new Set(candidates.filter((item) => this.track(item)))];
     if (!original.includes(id)) return;
-    if (!this.provider.resolve(id)?.allowed.stream) {
+    if (!this.source(id)?.allowed.stream) {
       this.fail();
       return;
     }
@@ -281,7 +297,7 @@ export class AudioEngine {
     if (this.snapshot.order.includes(id)) this.play(id, 0);
   };
   playNext = (id: string) => {
-    if (this.ids.includes(id)) this.update(enqueueNext(this.snapshot, id));
+    if (this.track(id)) this.update(enqueueNext(this.snapshot, id));
   };
   remove = (id: string) => {
     if (id === this.snapshot.id) return;

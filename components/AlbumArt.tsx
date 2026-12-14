@@ -1,6 +1,5 @@
 import Image from "next/image";
-import type { DemoTrack } from "../lib/demoTracks";
-import { art } from "../lib/musicProvider";
+import { art, type PlayableTrack } from "../lib/musicProvider";
 
 export function Artwork({ id, className = "" }: { id: string; className?: string }) {
   return (
@@ -19,10 +18,25 @@ export default function AlbumArt({
   track,
   className = "",
 }: {
-  track: DemoTrack;
+  track: PlayableTrack;
   className?: string;
   compact?: boolean;
   playing?: boolean;
 }) {
+  if (track.coverUrl) {
+    return (
+      <Image
+        src={track.coverUrl}
+        className={`art ${className}`}
+        alt=""
+        width={508}
+        height={508}
+        unoptimized
+        draggable={false}
+        crossOrigin="anonymous"
+        referrerPolicy="no-referrer"
+      />
+    );
+  }
   return <Artwork id={track.artwork} className={className} />;
 }
