@@ -31,7 +31,7 @@ export function DrawingIdentityState({ children }: { children: ReactNode }) {
     };
   }, []);
   if (failed) return <main className="page"><p role="alert">Drawing ID 상태를 확인하지 못했어요.</p><button type="button" className="secondary" onClick={() => window.location.reload()}>다시 시도</button></main>;
-  if (!session) return <main className="page" aria-busy="true"><p role="status">Drawing Music을 불러오는 중…</p></main>;
+  if (!session) return <main className="page" aria-busy="true"><output>Drawing Music을 불러오는 중…</output></main>;
   return <Context.Provider value={session}>{children}</Context.Provider>;
 }
 

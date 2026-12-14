@@ -18,14 +18,6 @@ export default function DrawingIdAuth() {
       setOpen(true);
     }
   }, []);
-  return () => {
-        active = false;
-        unsubscribe();
-      };
-    } catch {
-      setMessage("Drawing ID 설정을 확인해 주세요.");
-    }
-  }, []);
   return (
     <>
       <button
