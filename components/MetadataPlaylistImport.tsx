@@ -25,6 +25,7 @@ function parseCsv(text:string):string[][] {
  if(quoted)throw new Error("CSV에서 닫히지 않은 따옴표가 있어요.");
  row.push(cell.trim());
  if(row.some(v=>v!==""))rows.push(row);
+ if(rows.length>501)throw new Error("한 번에 500곡까지만 가져올 수 있어요.");
  return rows;
 }
 type Props={tracks:DemoTrack[];onImport:(items:PortablePlaylist[])=>void};
@@ -48,7 +49,7 @@ export default function MetadataPlaylistImport({tracks,onImport}:Props){
     if(!title||!artist)continue;
     const track=tracks.find(t=>t.title.toLocaleLowerCase()===title.toLocaleLowerCase()&&t.artist.toLocaleLowerCase()===artist.toLocaleLowerCase());
     if(track)playable.add(track.id);
-    else unavailable.push(title+" · "+artist);
+    else unavailable.push(`${title} · ${artist}`);
    }
    setMissing(unavailable.slice(0,10));
    if(!playable.size){setMessage(`재생 가능한 드뮤직 데모곡이 없어요. 일치하지 않는 곡 ${unavailable.length}개는 가져오지 않았어요.`);return;}
@@ -62,7 +63,7 @@ export default function MetadataPlaylistImport({tracks,onImport}:Props){
   <label>새 재생목록 이름<input className="dm-filter-input" value={name} maxLength={50} onChange={e=>setName(e.target.value)}/></label>
   <label>CSV 텍스트<textarea className="dm-filter-input" rows={5} maxLength={200000} value={csv} onChange={e=>setCsv(e.target.value)} placeholder={'title,artist\nAfterglow,Drawing Studio'}/></label>
   <button type="button" onClick={importCsv} disabled={!csv.trim()}>일치하는 데모곡만 추가</button>
-  {message&&<p role="status" className="dm-feedback">{message}</p>}
-  {missing.length>0&&<div className="dm-feedback"><strong>재생할 수 없는 외부 목록 예시</strong><ul>{missing.map((item,i)=><li key={i}>{item}</li>)}</ul></div>}
+  {message&&<output className="dm-feedback">{message}</output>}
+  {missing.length>0&&<div className="dm-feedback"><strong>재생할 수 없는 외부 목록 예시</strong><ul>{Array.from(new Set(missing)).map(item=><li key={item}>{item}</li>)}</ul></div>}
  </details>;
 }

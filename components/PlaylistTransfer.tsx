@@ -61,6 +61,6 @@ export default function PlaylistTransfer({playlists,knownTrackIds,onImport}:Prop
    <input ref={input} type="file" accept=".json,application/json" hidden aria-label="재생목록 백업 파일 선택" onChange={event=>{const file=event.target.files?.[0];if(file)void importPlaylists(file);}}/>
   </div>
   <p>드뮤직 백업 파일만 지원해요. 가져온 목록은 기존 목록에 추가됩니다.</p>
-  {message&&<p role="status" aria-live="polite">{message}</p>}
+  {message&&<output aria-live="polite">{message}</output>}
  </div>;
 }

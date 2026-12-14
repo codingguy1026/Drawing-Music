@@ -1,44 +1,21 @@
-# Drawing Music · Studio Edition UI
+# Drawing Music 화면 검증
 
-The Drawing Music interface is **independent of Drawing Verse's visual theme**, even though the two belong to one ecosystem. The desired bar is the *craft and usability* of Drawing Verse, not visual imitation.
+## 화면 설계
 
-## Direction
-- Editorial, music-first interface with strong typographic hierarchy
-- Midnight-blue / charcoal base, warm peach highlights and subtle aqua accents
-- Original, deterministic album cover art for the six synthesized demos
-- Reserved space for album artwork, contextual listening and playlists
-- Rounded but disciplined cards, restrained borders, predictable focus states
-- Mobile-first fallback with bottom navigation and persistent mini-player
+Drawing Verse의 텍스트 색상 토큰과 드로잉 계정 흐름을 참고했습니다. Music에는 고대비 차콜 바탕, 주황색 파형 마크, 로컬 Pretendard, 별도의 앨범 커버를 사용합니다. 데스크톱은 접을 수 있는 탐색 영역과 고정 플레이어를, 작은 화면은 메뉴 서랍과 확장할 수 있는 미니 플레이어를 제공합니다.
 
-## Interaction patterns
-- Left: Discover, Explore, Liked, saved playlists
-- Center: prominent editorial hero, listening history, mood shortcuts, album feature cards, track browser
-- Right (wide screens): listening rail with current track, live activity visualization, upcoming track shortcuts
-- Footer: persistent playback controls
-- Expanded: artwork, seekable demo waveform illustration, playback controls, queue and metadata
-- Library: choose target playlist; create new; remove track; delete playlist with confirmation
-- Search: genre filter and query search
+홈의 Spotlight는 재생과 좋아요 조작이 가능한 데모 트랙입니다. 추천 믹스는 수록곡을 열 수 있는 목록이며 초기에 최근 재생 대신 스튜디오 트랙을 보여 줍니다. 파형은 렌더링한 녹음에서 추출한 구간별 최대 진폭입니다. 취향 추천 점수는 장르와 분위기 메타데이터로 계산합니다.
 
-## Technical and rights boundaries
-- Track data: six synthesized original demos only; not a commercial library
-- Album covers: CSS geometric artwork, not third-party copyrighted album covers
-- 'Recommended': editorial demo selection, not a claim about real users or trends
-- Playback visuals: illustrative note-derived bars, not recorded audio waveforms
-- All likes, playlists and listening history currently live in browser localStorage only
-- No Drawing Verse account sync, listening status broadcast or shared login has shipped
-- Cross-service links use verified URL configuration, with a non-clickable placeholder otherwise
+## 회귀 테스트
 
-## Checks executed by CI
-- TypeScript compile check
-- Next.js production build
+1. 첫 방문 시 재생 시간이 0에서 멈춰 있고 최근 재생 기록이 비어 있는지 확인합니다.
+2. Afterglow를 시작하고 neon을 검색한 뒤 보관함으로 이동합니다. 곡과 재생 시간이 유지되고 검색 결과에는 Neon Tides가 나와야 합니다.
+3. 대기열에서 다른 곡을 지우고 셔플과 반복을 바꿉니다. 현재 곡은 남아 있어야 합니다.
+4. 전체 화면에서 일시정지 후 파형 위치를 바꿉니다. 새로고침 시 자동 재생 없이 같은 시간, 볼륨, 대기열이 복원되어야 합니다.
+5. 좋아요, 새 플레이리스트, 이름 변경, 곡 제거와 삭제 확인을 확인합니다. 백업 파일을 가져올 때는 등록된 데모곡만 남아야 합니다.
+6. 390px, 768px, 데스크톱에서 검색과 메뉴가 보이며, 미니 플레이어와 전체 화면에서 조작이 가능해야 합니다. Tab과 Esc를 사용해 대화상자를 열고 닫습니다.
+7. 오프라인, 손상된 응답 또는 자동 재생 거부 시 오류와 다시 시도가 나타나야 합니다. 브라우저 데이터 저장이 막혀도 메모리에서 듣기는 가능해야 합니다.
 
-## Manual visual QA still required
-1. Desktop widths 1440, 1280, 1024: rail placement, cover legibility and table columns.
-2. Mobile 390/430: navigation above player, hero text safe area and horizontal overflow.
-3. Keyboard: navigate side rail, track list, modal flow and full player.
-4. Screen reader: current playback, dialog labels, track add/remove actions.
-5. Audio: play/pause, track end, seek while paused, shuffled order, repeat modes.
-6. Browser storage: refresh after creating playlists and liking tracks.
-7. Network: confirm no commercial recordings or third-party album covers are fetched.
+## 이번 작업에서 확인한 범위
 
-This document is the visual acceptance checklist, **not** a claim that browser screenshot QA has been performed.
+Chromium에서 데스크톱 재생·화면 이동·파형 탐색·좋아요·목록 생성 및 변경·새로고침과 복원을 확인했습니다. 390px 및 768px 뷰포트에서 홈과 390px 메뉴·탐색 화면을 확인했습니다. 별도 실물 기기, 잠금 화면과 운영체제 미디어 버튼, 스크린 리더, 실계정 SSO와 다중 기기 음악 방은 검증하지 않았습니다.

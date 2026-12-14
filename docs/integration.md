@@ -1,36 +1,34 @@
-# Drawing Music ↔ Drawing Verse integration contract (proposed)
+# Drawing 생태계 연동
 
-Drawing Music belongs to the **Drawing project** and is a distinct music service.
-Drawing Verse provides a music universe within the hobby universe; its upper-right
-"Drawing Music ↗" action should open the canonical, verified deployed DMUSIC URL.
-Drawing Music links back to Drawing Verse using NEXT_PUBLIC_DRAWING_VERSE_URL.
+드뮤직은 카탈로그 조회와 재생에 다른 Drawing 서비스의 응답을 요구하지 않습니다. 아래의 포트는 Music 내부의 타입입니다. 상대 서비스에서 확정한 HTTP 경로나 테이블로 해석하지 마세요.
 
-## Planned auth integration (not implemented)
-1. Use a vetted common OIDC/OAuth identity provider rather than sharing password tables or browser cookies between unrelated sites.
-2. Validate redirect URIs, state, PKCE, token audience and scopes.
-3. Keep each service's authorization and privacy settings independent, even with a shared user ID.
-4. Never trust a user ID sent directly from a client.
+## 인증
 
-## Planned opt-in now-playing API (not implemented)
-- An authenticated Drawing Music session writes a short-lived activity record:
-  `{user_id, track_id, display_title, artist, artwork_url, started_at, expires_at}`.
-- The record may only be read across services when the user explicitly enables
-  **Share what I'm listening to**. Default is OFF.
-- Clear the activity on stop, logout, disconnect and privacy opt-out.
-- Apply expiry if the client disconnects; do not show stale playback.
-- Limit public fields to track metadata; never expose listening history or private playlists.
-- Both services should use server-side validation, RLS, rate limits and HTTPS.
-- Server-to-server events or short-polling should use access-controlled APIs;
-  the localStorage prototype in this repository is not shared between sites.
+기존 `lib/publicAuthConfig.ts`와 `@supabase/ssr`를 사용합니다. `lib/identity.ts`가 `DrawingIdentity`를 구현하고 로그인 UI에는 식별자 및 제공된 경우 닉네임과 사진만 노출합니다. 메타데이터는 표시 목적으로만 사용합니다. 계정 조회, 세션 관찰, 가입·로그인 및 현재 서비스 로그아웃은 이 어댑터에 모여 있습니다. 공통 프로필 API가 확정되면 여기서 변환합니다. 사용자가 입력한 ID를 신뢰해 접근 권한을 부여하면 안 됩니다.
 
-## Catalog and rights
-Commercial releases require appropriate licenses for sound recordings and
-underlying musical compositions. Do not scrape or proxy Spotify/YouTube playback
-without authorization. The bundled prototype only synthesizes its original demo sounds.
+1. `.env.example`을 참고해 관리자가 확인한 공개 Supabase URL·publishable key를 쌍으로 설정합니다. 일반 빌드에서 둘 다 없으면 기존 Drawing ID 공개 설정을 사용합니다. 게스트 전용 정적 빌드는 이 경로를 비활성화합니다.
+2. SSO를 쓸 경우 공급자에 Music 전용 OAuth 클라이언트와 정확한 콜백 `https://<Music 호스트>/api/drawing-id/callback`을 등록합니다. `DRAWING_SSO_ORIGIN`은 경로 없는 Music 원점이며 `DRAWING_SSO_CLIENT_ID`는 등록한 클라이언트 식별자입니다. 설정이 끝나면 `NEXT_PUBLIC_DRAWING_SSO_ENABLED=true`로 다시 빌드합니다.
+3. 기존 서버 경로 `/api/drawing-id/start`에서 state와 PKCE 검증자를 만들고, 콜백이 state를 검사한 뒤 서버에서만 코드를 교환합니다. 실제 계정 테스트 전에는 서비스 간 자동 로그인을 보장하지 않습니다.
+4. Drawing 서비스 전환은 별도 탭으로 연결하며 URL에 쿠키, 세션, 토큰을 추가하지 않습니다. 서비스별 세션과 권한을 독립적으로 다루세요.
 
-## Next tasks
-- Confirm actual deployed URLs and shared identity strategy.
-- Implement licensed music data catalog or creator-owned uploads with rights verification.
-- Add server-side personal library and secure cross-service account linking.
-- Add Drawing Verse hobby/music universe entry point and optional profile card.
-- Test against real multi-device sessions and privacy settings.
+## 연동 경계
+
+| 대상 | 현재 동작 | 연동 전에 합의할 내용 |
+| --- | --- | --- |
+| Verse | 설정된 HTTPS 주소로 이동, Music의 곡·앨범·믹스 링크 | 공개 가능한 MusicCard 스키마·버전, 게시 대상 Universe와 공개 범위, 동의 철회·만료 |
+| TV | 서비스 전환, `#/track/afterglow` 형식의 Music 딥링크 | 아티스트·뮤직비디오의 기준 ID, 공식 영상 검증, 허용된 임베드 |
+| Games | 서비스 전환 및 사운드트랙 조회 포트 | 게임 ID 매핑, 개발자 권한, 게임별 OST와 그룹 청취 이용 범위 |
+| 통합 알림 | 미연결 상태 안내 | 알림 발행 주체, 인증된 조회와 읽음 처리 |
+| 보관함 | 기존 localStorage에 기기 단위로 저장 | 계정별 분리, 명시적 이전 동의, 삭제와 충돌 처리 |
+
+`lib/ecosystem.ts`의 `DrawingPorts`는 기본값이 비어 있습니다. 실제 연동은 계약 확인 후 서비스별 어댑터를 주입합니다. 서비스 주소에는 승인된 HTTPS 주소만 넣고 인증 정보나 검색 문자열, 해시가 있는 주소는 거부합니다. 개인 플레이리스트 주소는 기기 내부에서만 의미가 있으므로 공유 대상으로 전송하지 않습니다.
+
+## 동의와 데이터
+
+현재 청취 활동은 외부로 보내지 않습니다. 추후 공유는 명시적 동의와 수신 대상이 있는 경우에만 최소 트랙 정보 및 짧은 유효 기간으로 전송합니다. 일시정지, 로그아웃, 연결 해제, 철회 시 활동을 지우고 서버도 만료를 처리해야 합니다. 청취 기록 원본을 다른 서비스에 전달하지 않습니다.
+
+기존 함께 듣기는 별도의 실험입니다. `NEXT_PUBLIC_MUSIC_ROOMS`는 기본적으로 꺼져 있습니다. 서버 사용 시 먼저 기존 `supabase/migrations/20261111000000_liner_listening_rooms.sql`을 검토하고 별도 테스트 환경에서 RLS, 회원·호스트 권한, 참가 동의, 탈퇴와 기기별 재생 정책을 검증하세요. 실험은 허용된 데모곡 ID와 재생 위치만 동기화합니다. 외부 카탈로그를 추가할 때는 그룹 재생을 계약과 서버에서 먼저 승인해야 합니다.
+
+## 카탈로그
+
+`MusicProvider.resolve`는 트랙별 출처, 라이선스, 재생·공동 감상·다운로드 허용 여부를 반환합니다. 데모 어댑터는 등록된 ID만 허용합니다. JSON·CSV 가져오기는 목록 메타데이터만 다룹니다. 상용 제공자를 추가할 때는 [공급자 계약](distributor-gateway.md)을 검토하고 서버에서 계약, 지역, 기간, 계정 권한을 검사합니다. 클라이언트의 허용 플래그는 보호된 음원의 권한 검사를 대신할 수 없습니다.

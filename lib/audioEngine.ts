@@ -1,144 +1,355 @@
-import type { DemoTrack } from "./demoTracks";
+import { art, studio, type MusicProvider } from "./musicProvider.ts";
+import { enqueueNext, restorePlayer, shuffleOrder, stepQueue, type SavedPlayer } from "./queue.ts";
 
-// No external recordings are streamed. Demo melodies are synthesized locally
-// through Web Audio after a user presses Play.
-export class DemoAudioEngine {
-  private context: AudioContext | null = null;
-  private master: GainNode | null = null;
-  private track: DemoTrack | null = null;
-  private offset = 0;
-  private startedAt = 0;
-  private playing = false;
-  private nextBeat = 0;
-  private nextBeatTime = 0;
-  private scheduler: number | null = null;
-  private voices: Set<OscillatorNode> = new Set();
-  private volume = 0.65;
+type Status = "paused" | "loading" | "playing" | "error";
+type Playback = SavedPlayer & { status: Status; error: string };
+const key = "dmusic:player:v2";
+const actions = [
+  "play",
+  "pause",
+  "nexttrack",
+  "previoustrack",
+  "seekto",
+  "seekbackward",
+  "seekforward",
+] as const;
+
+/** One transport lives above every view. Only a play command can start the media element. */
+export class AudioEngine {
+  private provider: MusicProvider;
+  private ids: string[];
+  private audio?: HTMLAudioElement;
+  private context?: AudioContext;
+  private master?: GainNode;
   private command = 0;
-
-  private async ensureContext(): Promise<AudioContext> {
-    if (!this.context) {
-      if (typeof AudioContext === "undefined") throw new Error("Web Audio is unavailable");
-      this.context = new AudioContext();
-      this.master = this.context.createGain();
-      this.master.connect(this.context.destination);
-      this.setVolume(this.volume);
-    }
-    if (this.context.state !== "running") await this.context.resume();
-    if (this.context.state !== "running") throw new Error("Audio could not start");
-    return this.context;
+  private subscribers = new Set<() => void>();
+  private lastSave = 0;
+  private snapshot: Playback;
+  private recent: (id: string) => void;
+  private storageError: () => void;
+  private storageEnabled = false;
+  constructor(recent: (id: string) => void, storageError: () => void, provider = studio) {
+    this.provider = provider;
+    this.ids = provider.tracks.map((track) => track.id);
+    this.recent = recent;
+    this.storageError = storageError;
+    this.snapshot = { ...restorePlayer(null, this.ids), status: "paused", error: "" };
   }
-
-  setVolume(volume: number): void {
-    this.volume = Math.max(0, Math.min(1, volume));
-    if (this.master && this.context) {
-      this.master.gain.setTargetAtTime(this.volume * 0.22, this.context.currentTime, 0.02);
-    }
-  }
-
-  getPosition(): number {
-    if (!this.track) return 0;
-    if (!this.playing || !this.context) return this.offset;
-    return Math.min(this.track.duration, this.offset + this.context.currentTime - this.startedAt);
-  }
-
-  private haltVoices(): void {
-    if (this.scheduler !== null) {
-      window.clearInterval(this.scheduler);
-      this.scheduler = null;
-    }
-    for (const voice of this.voices) {
-      try { voice.stop(); } catch { /* Already stopped. */ }
-    }
-    this.voices.clear();
-  }
-
-  private playNote(frequency: number, when: number, beat: number): void {
-    const ctx = this.context;
-    const master = this.master;
-    if (!ctx || !master || !frequency) return;
-    const oscillator = ctx.createOscillator();
-    const envelope = ctx.createGain();
-    oscillator.type = beat % 4 === 0 ? "triangle" : "sine";
-    oscillator.frequency.value = frequency;
-    const duration = Math.min(0.6, 48 / (this.track?.bpm || 100));
-    envelope.gain.setValueAtTime(0.0001, when);
-    envelope.gain.exponentialRampToValueAtTime(0.27, when + 0.035);
-    envelope.gain.exponentialRampToValueAtTime(0.0001, when + duration);
-    oscillator.connect(envelope);
-    envelope.connect(master);
-    oscillator.start(when);
-    oscillator.stop(when + duration + 0.02);
-    this.voices.add(oscillator);
-    oscillator.onended = () => {
-      this.voices.delete(oscillator);
-      oscillator.disconnect();
-      envelope.disconnect();
+  read = () => this.snapshot;
+  subscribe = (callback: () => void) => {
+    this.subscribers.add(callback);
+    return () => {
+      this.subscribers.delete(callback);
     };
+  };
+  private update(patch: Partial<Playback>, persist = true) {
+    this.snapshot = { ...this.snapshot, ...patch };
+    for (const listener of this.subscribers) listener();
+    if (persist) this.save();
   }
 
-  private scheduleAhead = (): void => {
-    const ctx = this.context;
-    const track = this.track;
-    if (!this.playing || !ctx || !track) return;
-    const beatLength = 60 / track.bpm;
-    while (this.nextBeatTime < ctx.currentTime + 0.25) {
-      const note = track.notes[this.nextBeat % track.notes.length];
-      this.playNote(note, Math.max(ctx.currentTime, this.nextBeatTime), this.nextBeat);
-      this.nextBeat += 1;
-      this.nextBeatTime += beatLength;
+  private save = () => {
+    if (!this.storageEnabled) return;
+    const { id, original, order, shuffled, repeat, volume, muted, time } = this.snapshot;
+    try {
+      localStorage.setItem(
+        key,
+        JSON.stringify({ id, original, order, shuffled, repeat, volume, muted, time }),
+      );
+      this.lastSave = Date.now();
+    } catch {
+      this.storageEnabled = false;
+      this.storageError();
     }
   };
-
-  async play(track: DemoTrack, position = 0): Promise<void> {
-    const command = ++this.command;
-    const ctx = await this.ensureContext();
-    if (command !== this.command) return;
-    this.haltVoices();
-    this.track = track;
-    this.offset = Math.min(track.duration, Math.max(0, position));
-    this.startedAt = ctx.currentTime;
-    this.nextBeat = Math.floor(this.offset / (60 / track.bpm));
-    this.nextBeatTime = ctx.currentTime + 0.04;
-    this.playing = true;
-    this.scheduleAhead();
-    this.scheduler = window.setInterval(this.scheduleAhead, 90);
+  mount = () => {
+    try {
+      const saved = restorePlayer(JSON.parse(localStorage.getItem(key) || "null"), this.ids);
+      this.update({ ...saved, time: Math.min(this.duration(saved.id), saved.time) }, false);
+      this.storageEnabled = true;
+    } catch {
+      this.storageError();
+    }
+    window.addEventListener("pagehide", this.save);
+    this.bindSession();
+    return () => {
+      this.save();
+      this.storageEnabled = false;
+      window.removeEventListener("pagehide", this.save);
+      this.command++;
+      if (this.audio) {
+        const audio = this.audio;
+        this.audio = undefined;
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      }
+      if (this.context) void this.context.close().catch(() => {});
+      this.context = undefined;
+      this.master = undefined;
+      if (navigator.mediaSession) {
+        for (const action of actions) {
+          try {
+            navigator.mediaSession.setActionHandler(action, null);
+          } catch {
+            /* Optional platform action. */
+          }
+        }
+        navigator.mediaSession.metadata = null;
+      }
+    };
+  };
+  private duration(id: string) {
+    return this.provider.tracks.find((t) => t.id === id)?.duration ?? 0;
   }
-
-  pause(): void {
-    ++this.command;
-    if (!this.playing) return;
-    this.offset = this.getPosition();
-    this.playing = false;
-    this.haltVoices();
+  private syncMedia() {
+    if (typeof navigator === "undefined" || !navigator.mediaSession) return;
+    const { id, time, status } = this.snapshot;
+    const track = this.provider.tracks.find((t) => t.id === id);
+    if (!track) return;
+    const session = navigator.mediaSession;
+    try {
+      if (session.metadata?.title !== track.title) {
+        session.metadata = new MediaMetadata({
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artwork: [{ src: art(track.artwork), type: "image/webp" }],
+        });
+      }
+      session.playbackState = status === "playing" ? "playing" : "paused";
+      session.setPositionState?.({
+        duration: track.duration,
+        position: Math.min(track.duration, time),
+        playbackRate: 1,
+      });
+    } catch {
+      /* Some browsers implement only part of Media Session. */
+    }
   }
-
-  /** Select a demo track without creating or resuming an audio context. */
-  select(track:DemoTrack,position=0):void {
-    ++this.command;
-    this.haltVoices();
-    this.playing=false;
-    this.track=track;
-    this.offset=Math.min(track.duration,Math.max(0,position));
+  private bindSession() {
+    if (!navigator.mediaSession) return;
+    const handlers: Record<(typeof actions)[number], MediaSessionActionHandler> = {
+      play: () => this.play(),
+      pause: this.pause,
+      nexttrack: this.next,
+      previoustrack: this.previous,
+      seekto: (d) => this.seek(d.seekTime ?? this.snapshot.time),
+      seekbackward: (d) => this.seek(this.snapshot.time - (d.seekOffset ?? 10)),
+      seekforward: (d) => this.seek(this.snapshot.time + (d.seekOffset ?? 10)),
+    };
+    for (const action of actions) {
+      try {
+        navigator.mediaSession.setActionHandler(action, handlers[action]);
+      } catch {
+        /* Unsupported action. */
+      }
+    }
   }
-
-  async resume(): Promise<void> {
-    if (this.track) await this.play(this.track, this.offset);
+  private makeAudio() {
+    const audio = new Audio();
+    audio.preload = "auto";
+    // Web Audio smooths gain changes. Use native volume when no context can run.
+    if (typeof AudioContext !== "undefined") {
+      try {
+        const ctx = new AudioContext();
+        this.context = ctx;
+        if (ctx.state === "running") {
+          const gain = ctx.createGain();
+          gain.connect(ctx.destination);
+          const source = ctx.createMediaElementSource(audio);
+          source.connect(gain);
+          this.master = gain;
+        } else {
+          void ctx.close().catch(() => {});
+          this.context = undefined;
+        }
+      } catch {
+        /* HTML audio remains available. */
+      }
+    }
+    this.audio = audio;
+    this.applyVolume();
+    audio.onplaying = () => {
+      if (audio !== this.audio || audio.paused) return;
+      this.update({ status: "playing", error: "" });
+      this.recent(this.snapshot.id);
+      this.syncMedia();
+    };
+    audio.onwaiting = () => {
+      if (audio === this.audio && !audio.paused) this.update({ status: "loading" }, false);
+    };
+    audio.onpause = () => {
+      if (audio === this.audio && audio.paused && !audio.ended && this.snapshot.status === "playing") {
+        this.update({ status: "paused", time: audio.currentTime });
+        this.syncMedia();
+      }
+    };
+    audio.onended = () => {
+      if (audio === this.audio && audio.ended) this.advance(true);
+    };
+    audio.ontimeupdate = () => {
+      if (audio !== this.audio || audio.readyState < 1 || audio.seeking || audio.ended) return;
+      this.update(
+        { time: Math.min(this.duration(this.snapshot.id), audio.currentTime) },
+        Date.now() - this.lastSave > 2500,
+      );
+    };
+    audio.onerror = () => {
+      if (audio === this.audio && audio.error) this.fail();
+    };
+    return audio;
   }
-
-  async seek(position: number): Promise<void> {
-    if (!this.track) return;
-    const next = Math.max(0, Math.min(this.track.duration, position));
-    if (this.playing) await this.play(this.track, next);
-    else this.offset = next;
+  private fail(error?: unknown) {
+    this.audio?.pause();
+    const blocked = error instanceof Error && error.name === "NotAllowedError";
+    this.update({
+      status: "error",
+      error: blocked
+        ? "브라우저가 자동 재생을 차단했어요. 재생을 눌러 주세요."
+        : "음원을 재생하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",
+    });
+    this.syncMedia();
   }
-
-  dispose(): void {
-    ++this.command;
-    this.haltVoices();
-    this.playing = false;
-    if (this.context) void this.context.close();
-    this.context = null;
-    this.master = null;
+  play = (id = this.snapshot.id, position = this.snapshot.time) => {
+    const cmd = ++this.command;
+    const source = this.provider.resolve(id);
+    if (!source?.allowed.stream) {
+      this.fail();
+      return;
+    }
+    const time = position >= this.duration(id) ? 0 : Math.max(0, position);
+    const replace =
+      !this.audio ||
+      this.snapshot.id !== id ||
+      this.snapshot.status === "error" ||
+      this.audio.error ||
+      this.audio.getAttribute("src") !== source.url;
+    this.update({ id, time, status: "loading", error: "" });
+    try {
+      const audio = this.audio ?? this.makeAudio();
+      if (replace) audio.src = source.url;
+      if (replace || Math.abs(audio.currentTime - time) > 0.1) audio.currentTime = time;
+      if (this.context?.state === "suspended") {
+        void this.context.resume().catch((error) => {
+          if (cmd === this.command) this.fail(error);
+        });
+      }
+      void audio
+        .play()
+        .then(() => {
+          // Browsers may resolve play() without another playing event on the same song.
+          if (cmd === this.command && !audio.paused && this.snapshot.status === "loading") {
+            this.update({ status: "playing", error: "" });
+            this.recent(id);
+            this.syncMedia();
+          }
+        })
+        .catch((error) => {
+          if (cmd === this.command) this.fail(error);
+        });
+    } catch (error) {
+      if (cmd === this.command) this.fail(error);
+    }
+  };
+  pause = () => {
+    this.command++;
+    this.audio?.pause();
+    this.update({
+      status: "paused",
+      time: this.audio?.readyState ? this.audio.currentTime : this.snapshot.time,
+    });
+    this.syncMedia();
+  };
+  toggle = () => {
+    if (this.snapshot.status === "playing" || this.snapshot.status === "loading") this.pause();
+    else this.play();
+  };
+  start = (id: string, ids = this.ids) => {
+    const original = [...new Set(ids.filter((item) => this.ids.includes(item)))];
+    if (!original.includes(id)) return;
+    if (!this.provider.resolve(id)?.allowed.stream) {
+      this.fail();
+      return;
+    }
+    this.update({ original, order: this.snapshot.shuffled ? shuffleOrder(original, id) : original }, false);
+    this.play(id, 0);
+  };
+  choose = (id: string) => {
+    if (this.snapshot.order.includes(id)) this.play(id, 0);
+  };
+  playNext = (id: string) => {
+    if (this.ids.includes(id)) this.update(enqueueNext(this.snapshot, id));
+  };
+  remove = (id: string) => {
+    if (id === this.snapshot.id) return;
+    this.update({
+      order: this.snapshot.order.filter((item) => item !== id),
+      original: this.snapshot.original.filter((item) => item !== id),
+    });
+  };
+  private advance(automatic: boolean) {
+    const id = stepQueue(this.snapshot, 1, automatic);
+    if (id) this.play(id, 0);
+    else {
+      this.update({ status: "paused", time: this.duration(this.snapshot.id) });
+      this.syncMedia();
+    }
   }
+  next = () => this.advance(false);
+  previous = () => {
+    if (this.snapshot.time > 3) this.seek(0);
+    else this.play(stepQueue(this.snapshot, -1) ?? this.snapshot.id, 0);
+  };
+  seek = (value: number) => {
+    if (!Number.isFinite(value)) return;
+    const time = Math.max(0, Math.min(value, this.duration(this.snapshot.id)));
+    if (this.audio) this.audio.currentTime = time;
+    this.update({ time });
+    this.syncMedia();
+  };
+  shuffle = () => {
+    const { original, shuffled, id } = this.snapshot;
+    this.update({ shuffled: !shuffled, order: shuffled ? original : shuffleOrder(original, id) });
+  };
+  repeat = () => {
+    const { repeat } = this.snapshot;
+    this.update({ repeat: repeat === "off" ? "all" : repeat === "all" ? "one" : "off" });
+  };
+  private applyVolume() {
+    if (!this.audio) return;
+    const { volume, muted } = this.snapshot;
+    this.audio.muted = muted || volume === 0;
+    if (this.master && this.context)
+      this.master.gain.setTargetAtTime(volume, this.context.currentTime, 0.012);
+    else this.audio.volume = volume;
+  }
+  setVolume = (volume: number) => {
+    if (!Number.isFinite(volume)) return;
+    this.update({ volume: Math.max(0, Math.min(1, volume)), muted: false });
+    this.applyVolume();
+  };
+  mute = () => {
+    if (!this.snapshot.volume) this.setVolume(0.65);
+    else {
+      this.update({ muted: !this.snapshot.muted });
+      this.applyVolume();
+    }
+  };
+  syncRoom = ({ trackId, position, playing }: { trackId: string; position: number; playing: boolean }) => {
+    if (!this.provider.resolve(trackId)?.allowed.group || !Number.isFinite(position)) return;
+    const time = Math.min(this.duration(trackId), Math.max(0, position));
+    if (trackId !== this.snapshot.id) {
+      this.pause();
+      this.update({ id: trackId, time, order: this.ids, original: this.ids, shuffled: false });
+      if (this.audio) {
+        this.audio.removeAttribute("src");
+        this.audio.load();
+      }
+    }
+    if (Math.abs(this.snapshot.time - time) > 2) this.seek(time);
+    const running = ["playing", "loading"].includes(this.snapshot.status);
+    if (playing && !running && this.snapshot.status !== "error") this.play(trackId, time);
+    if (!playing && running) this.pause();
+  };
 }
