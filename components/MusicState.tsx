@@ -14,6 +14,9 @@ import { findTrack } from "../lib/musicProvider";
 import { parseRoute, type Route } from "../lib/musicNavigation";
 import { DEMO_TRACKS } from "../lib/demoTracks";
 import type { PortablePlaylist } from "./PlaylistTransfer";
+import { DrawingIdentityState, useDrawingIdentity } from "./DrawingIdentityState";
+import { studio } from "../lib/musicProvider";
+import { scopedStorageKey } from "../lib/storageScope";
 
 type Popup =
   | { kind: "create"; track?: string }
@@ -22,7 +25,7 @@ type Popup =
 export type Panel = "queue" | "info" | "lyrics";
 const initial: Library = { liked: [], playlists: [], recent: [], light: false };
 
-function useWorkspace() {
+function useWorkspace(account: string | null) {
   const [library, setLibrary] = useState(initial);
   const [ready, setReady] = useState(false);
   const [storageIssue, setStorageIssue] = useState(false);
@@ -42,6 +45,8 @@ function useWorkspace() {
               : { ...old, recent: [id, ...old.recent.filter((x) => x !== id)].slice(0, 8) },
           ),
         () => setStorageIssue(true),
+        studio,
+        account,
       ),
   );
   const id = useSyncExternalStore(
@@ -70,7 +75,7 @@ function useWorkspace() {
     };
     sync();
     try {
-      setLibrary(loadLibrary(localStorage));
+      setLibrary(loadLibrary(localStorage, account));
     } catch {
       setStorageIssue(true);
     }
@@ -81,16 +86,16 @@ function useWorkspace() {
       cleanup();
       window.removeEventListener("hashchange", sync);
     };
-  }, [engine]);
+  }, [engine, account]);
 
   useEffect(() => {
     if (!ready || storageIssue) return;
     try {
-      storeLibrary(library, localStorage);
+      storeLibrary(library, localStorage, account);
     } catch {
       setStorageIssue(true);
     }
-  }, [ready, library, storageIssue]);
+  }, [ready, library, storageIssue, account]);
 
   useEffect(() => {
     if (!notice) return;
@@ -175,9 +180,18 @@ function useWorkspace() {
   };
 }
 const Context = createContext<ReturnType<typeof useWorkspace> | null>(null);
-export function MusicState({ children }: { children: ReactNode }) {
-  const state = useWorkspace();
+function AccountWorkspace({ account, children }: { account: string | null; children: ReactNode }) {
+  const state = useWorkspace(account);
   return <Context.Provider value={state}>{children}</Context.Provider>;
+}
+function ScopedWorkspace({ children }: { children: ReactNode }) {
+  const { user } = useDrawingIdentity();
+  const account = user?.id ?? null;
+  // Changing accounts destroys the previous audio transport, routes, dialogs and library state.
+  return <AccountWorkspace key={scopedStorageKey("workspace", account)} account={account}>{children}</AccountWorkspace>;
+}
+export function MusicState({ children }: { children: ReactNode }) {
+  return <DrawingIdentityState><ScopedWorkspace>{children}</ScopedWorkspace></DrawingIdentityState>;
 }
 export function useMusic() {
   const context = useContext(Context);

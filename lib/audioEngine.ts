@@ -3,7 +3,7 @@ import { enqueueNext, restorePlayer, shuffleOrder, stepQueue, type SavedPlayer }
 
 type Status = "paused" | "loading" | "playing" | "error";
 type Playback = SavedPlayer & { status: Status; error: string };
-const key = "dmusic:player:v2";
+import { scopedStorageKey } from "./storageScope.ts";
 const actions = [
   "play",
   "pause",
@@ -28,7 +28,9 @@ export class AudioEngine {
   private recent: (id: string) => void;
   private storageError: () => void;
   private storageEnabled = false;
-  constructor(recent: (id: string) => void, storageError: () => void, provider = studio) {
+  private readonly storageKey: string;
+  constructor(recent: (id: string) => void, storageError: () => void, provider = studio, account: string | null = null) {
+    this.storageKey = scopedStorageKey("player:v2", account);
     this.provider = provider;
     this.ids = provider.tracks.map((track) => track.id);
     this.recent = recent;
@@ -53,7 +55,7 @@ export class AudioEngine {
     const { id, original, order, shuffled, repeat, volume, muted, time } = this.snapshot;
     try {
       localStorage.setItem(
-        key,
+        this.storageKey,
         JSON.stringify({ id, original, order, shuffled, repeat, volume, muted, time }),
       );
       this.lastSave = Date.now();
@@ -64,7 +66,7 @@ export class AudioEngine {
   };
   mount = () => {
     try {
-      const saved = restorePlayer(JSON.parse(localStorage.getItem(key) || "null"), this.ids);
+      const saved = restorePlayer(JSON.parse(localStorage.getItem(this.storageKey) || "null"), this.ids);
       this.update({ ...saved, time: Math.min(this.duration(saved.id), saved.time) }, false);
       this.storageEnabled = true;
     } catch {

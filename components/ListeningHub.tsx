@@ -493,8 +493,7 @@ function Settings() {
       </div>
       <h2>보관함과 개인정보</h2>
       <p>
-        좋아요, 플레이리스트, 최근 재생, 대기열과 재생 위치는 이 기기의 브라우저에 저장돼요. 다른 Drawing
-        서비스로 청취 활동을 전송하지 않아요.
+        좋아요, 플레이리스트, 최근 재생, 대기열과 재생 위치는 이 기기의 브라우저에서 Drawing ID별로 분리돼요. 게스트 데이터는 따로 유지하며 다른 Drawing 서비스로 청취 활동을 전송하지 않아요.
       </p>
       <div className="actions">
         <button type="button" className="secondary" onClick={() => setPopup({ kind: "backup" })}>

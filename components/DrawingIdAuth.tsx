@@ -1,38 +1,24 @@
 "use client";
 import { useState, useEffect } from "react";
 import { ChevronDown } from "lucide-react";
-import { isPreview, type DrawingProfile } from "../lib/ecosystem";
-import { getIdentity } from "../lib/identity";
+import { isPreview } from "../lib/ecosystem";
+import { useDrawingIdentity } from "./DrawingIdentityState";
 import { Modal } from "./Primitives";
 import { art } from "../lib/musicProvider";
 
 export default function DrawingIdAuth() {
-  const [user, setUser] = useState<DrawingProfile | null>(null);
+  const { auth, user } = useDrawingIdentity();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [auth, setAuth] = useState<ReturnType<typeof getIdentity>>(null);
   useEffect(() => {
-    try {
-      const client = getIdentity();
-      setAuth(client);
-      if (!client) return;
-      let active = true;
-      const unsubscribe = client.observe((profile) => {
-        if (active) setUser(profile);
-      });
-      client
-        .current()
-        .then((profile) => {
-          if (active) setUser(profile);
-        })
-        .catch(() => {});
-      if (new URLSearchParams(window.location.search).get("drawing_id") === "failed") {
-        setMessage("Drawing ID 연결에 실패했어요. 다시 로그인해 주세요.");
-        setOpen(true);
-      }
-      return () => {
+    if (new URLSearchParams(window.location.search).get("drawing_id") === "failed") {
+      setMessage("Drawing ID 연결에 실패했어요. 다시 로그인해 주세요.");
+      setOpen(true);
+    }
+  }, []);
+  return () => {
         active = false;
         unsubscribe();
       };
@@ -82,7 +68,6 @@ export default function DrawingIdAuth() {
                   setBusy(true);
                   try {
                     await auth.signOut();
-                    setUser(null);
                     setOpen(false);
                   } catch {
                     setMessage("로그아웃하지 못했어요. 다시 시도해 주세요.");
@@ -165,7 +150,7 @@ export default function DrawingIdAuth() {
           )}
           {message && <output>{message}</output>}
           <p className="muted">
-            보관함과 재생 기록은 이 브라우저에만 저장되며, 같은 기기의 다른 사용자에게도 보일 수 있어요.
+            보관함과 재생 위치는 이 브라우저에서 Drawing ID별로 분리돼요. 게스트 기록은 로그인 계정으로 자동 이전되지 않아요. 서버 동기화 및 기기 내 데이터 암호화는 지원하지 않아요.
           </p>
         </Modal>
       )}

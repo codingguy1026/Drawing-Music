@@ -1,11 +1,12 @@
 import { catalogIds } from "./musicProvider.ts";
 import { cleanIds } from "./queue.ts";
+import { scopedStorageKey } from "./storageScope.ts";
 export type Playlist = { id: string; name: string; trackIds: string[] };
 export type Library = { liked: string[]; recent: string[]; playlists: Playlist[]; light: boolean };
 
-export function loadLibrary(storage: Pick<Storage, "getItem">): Library {
+export function loadLibrary(storage: Pick<Storage, "getItem">, account: string | null = null): Library {
   function read(key: string) {
-    return JSON.parse(storage.getItem(`dmusic:${key}`) ?? "[]");
+    return JSON.parse(storage.getItem(scopedStorageKey(key, account)) ?? "[]");
   }
   const lists: unknown = read("playlists");
   const playlists: Playlist[] = [];
@@ -32,12 +33,12 @@ export function loadLibrary(storage: Pick<Storage, "getItem">): Library {
     playlists,
     liked: cleanIds(read("liked"), catalogIds),
     recent: cleanIds(read("recent"), catalogIds),
-    light: storage.getItem("dmusic:classic-theme") === "light",
+    light: storage.getItem(scopedStorageKey("classic-theme", account)) === "light",
   };
 }
 
-export function storeLibrary(state: Library, storage: Pick<Storage, "setItem">) {
+export function storeLibrary(state: Library, storage: Pick<Storage, "setItem">, account: string | null = null) {
   for (const key of ["liked", "recent", "playlists"] as const)
-    storage.setItem(`dmusic:${key}`, JSON.stringify(state[key]));
-  storage.setItem("dmusic:classic-theme", state.light ? "light" : "dark");
+    storage.setItem(scopedStorageKey(key, account), JSON.stringify(state[key]));
+  storage.setItem(scopedStorageKey("classic-theme", account), state.light ? "light" : "dark");
 }

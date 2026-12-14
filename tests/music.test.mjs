@@ -7,6 +7,7 @@ import { musicHref, parseRoute } from "../lib/musicNavigation.ts";
 import { serviceURL } from "../lib/ecosystem.ts";
 import { catalogIds, studio, albums, mixes, searchTracks } from "../lib/musicProvider.ts";
 import { loadLibrary, storeLibrary } from "../lib/library.ts";
+import { scopedStorageKey } from "../lib/storageScope.ts";
 import { stepQueue, shuffleOrder, restorePlayer, enqueueNext } from "../lib/queue.ts";
 
 const ids = ["afterglow", "nightdrive", "tidal"];
@@ -287,4 +288,39 @@ test("Autoplay rejection surfaces a retryable error and no recent listen", async
   await Promise.resolve();
   assert.match(engine.read().error, /자동 재생/);
   assert.deepEqual(recent, []);
+});
+
+test("Guest and account libraries remain separate without migrating legacy data", () => {
+  const map = new Map();
+  const storage = { getItem: (k) => map.get(k), setItem: (k, v) => map.set(k, v) };
+  const guest = { liked: ids, recent: ids, light: true, playlists: [] };
+  const accountA = { liked: [ids[1]], recent: [ids[1]], light: false, playlists: [{ id: "a", name: "Private", trackIds: [ids[1]] }] };
+  const empty = { liked: [], recent: [], playlists: [], light: false };
+  storeLibrary(guest, storage);
+  assert.deepEqual(loadLibrary(storage, "a"), empty);
+  storeLibrary(accountA, storage, "a");
+  assert.deepEqual(loadLibrary(storage, "a"), accountA);
+  assert.deepEqual(loadLibrary(storage, "b"), empty);
+  assert.deepEqual(loadLibrary(storage), guest);
+  assert.notEqual(scopedStorageKey("liked", "guest"), scopedStorageKey("liked"));
+  assert.notEqual(scopedStorageKey("liked", "a:b"), scopedStorageKey("liked", "a%3Ab"));
+});
+test("Account playback restores only its own queue and position", (t) => {
+  const { data } = setup(t);
+  data.set("dmusic:player:v2", JSON.stringify({ ...first, time: 30 }));
+  data.set(scopedStorageKey("player:v2", "a"), JSON.stringify({ ...first, time: 18 }));
+  const a = new AudioEngine(() => {}, () => assert.fail("storage failed"), studio, "a");
+  const closeA = a.mount();
+  assert.equal(a.read().time, 18);
+  a.seek(23);
+  closeA();
+  const b = new AudioEngine(() => {}, () => assert.fail("storage failed"), studio, "b");
+  const closeB = b.mount();
+  assert.equal(b.read().time, 0);
+  assert.equal(b.read().status, "paused");
+  b.seek(7);
+  closeB();
+  assert.equal(JSON.parse(data.get("dmusic:player:v2")).time, 30);
+  assert.equal(JSON.parse(data.get(scopedStorageKey("player:v2", "a"))).time, 23);
+  assert.equal(JSON.parse(data.get(scopedStorageKey("player:v2", "b"))).time, 7);
 });
