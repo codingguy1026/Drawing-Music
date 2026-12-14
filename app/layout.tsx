@@ -1,20 +1,25 @@
 import type { Metadata, Viewport } from "next";
+import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./globals.css";
 import "./drawing-id.css";
 import "./liner.css";
-import DrawingIdAuth from "../components/DrawingIdAuth";
+import "./player.css";
+import "./responsive.css";
+import { MusicState } from "../components/MusicState";
 
 export const metadata: Metadata = {
-  title: "Drawing Music | 음악을 그리다.",
-  description: "Drawing 프로젝트의 음악 공간. 음악을 발견하고, 듣고, 나만의 플레이리스트를 만들어 보세요.",
+  title: "Drawing Music",
+  description:
+    "Music is more than sound. Drawing Studio의 오리지널 데모를 감상하고 나만의 플레이리스트를 만들어 보세요.",
 };
+export const viewport: Viewport = { themeColor: "#101012", width: "device-width", initialScale: 1 };
 
-export const viewport: Viewport = { themeColor: "#77777d", width: "device-width", initialScale: 1 };
-
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ko">
-      <body>{children}<DrawingIdAuth /></body>
+      <body>
+        <MusicState>{children}</MusicState>
+      </body>
     </html>
   );
 }

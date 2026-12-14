@@ -1,55 +1,151 @@
 "use client";
-import {useEffect,useState} from "react";
-import {createBrowserClient} from "@supabase/ssr";
-import {publicAuthConfig} from "../lib/publicAuthConfig";
-const db=publicAuthConfig?createBrowserClient(publicAuthConfig.url,publicAuthConfig.publishableKey):null;
-export default function DrawingIdAuth({inline=false}){
- const [user,setUser]=useState({email:"",logged:false});
- const [open,setOpen]=useState(false),[mode,setMode]=useState("login"),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
- useEffect(()=>{
-  if(!db)return;
-  let alive=true;
-  db.auth.getUser().then(({data,error})=>{if(alive)setUser({email:error?"":data.user?.email||"",logged:!error&&!!data.user});}).catch(()=>{});
-  const {data:{subscription}}=db.auth.onAuthStateChange((_event,session)=>{if(alive)setUser({email:session?.user?.email||"",logged:!!session?.user});});
-  return()=>{alive=false;subscription.unsubscribe();};
- },[]);
- useEffect(()=>{if(!open)return;const listener=(event: KeyboardEvent)=>{if(event.key==="Escape"&&!busy)setOpen(false)};document.addEventListener("keydown",listener);return()=>document.removeEventListener("keydown",listener)},[open,busy]);
- async function logout(){if(!db||busy)return;setBusy(true);try{const {error}=await db.auth.signOut({scope:"local"});if(error)throw error;setUser({email:"",logged:false});setOpen(false);}catch{setMessage("로그아웃에 실패했어요.");}finally{setBusy(false)}}
- return <div className={inline?"di-root di-inline":"di-root"}>
-  <button type="button" className="di-open" onClick={()=>{setOpen(true);setMessage("")}}>👤 {user.logged?"내 Drawing ID":"Drawing ID 로그인"}</button>
-  {open&&<div className="di-shade" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setOpen(false)}}>
-   <section className="di-card" role="dialog" aria-modal="true" aria-labelledby="di-title">
-    <button type="button" className="di-close" onClick={()=>setOpen(false)} disabled={busy} aria-label="닫기">×</button>
-    <div className="di-logo">D.</div><h2 id="di-title">Drawing ID</h2><p className="di-note">하나의 계정으로 모든 Drawing 서비스를 이용하세요.</p>
-    {!db?<p className="di-msg" role="alert">인증 서버 설정이 일부만 입력되어 연결되지 않았어요. 배포 설정에서 Supabase URL과 공개용 키를 함께 확인해 주세요.</p>
-    :user.logged?<div className="di-account"><strong>✅ 로그인 완료</strong><p>{user.email||"Drawing ID"}</p><button type="button" onClick={logout} disabled={busy} className="di-submit">이 서비스에서 로그아웃</button></div>
-    :<>{process.env.NEXT_PUBLIC_DRAWING_SSO_ENABLED === "true" && <a href="/api/drawing-id/start" className="di-submit" style={{display:"block",textDecoration:"none",marginBottom:14}}>🔐 Drawing ID로 계속하기 →</a>}<div className="di-tabs">
-      <button type="button" className={mode==="login"?"active":""} onClick={()=>{setMode("login");setMessage("")}}>로그인</button>
-      <button type="button" className={mode==="signup"?"active":""} onClick={()=>{setMode("signup");setMessage("")}}>회원가입</button>
-     </div><form className="di-form" onSubmit={async e=>{
-       e.preventDefault();if(!db||busy)return;
-       if(mode==="signup"&&password.length<8){setMessage("새 비밀번호는 8자 이상 입력해 주세요.");return;}
-       setBusy(true);setMessage("");
-       try{
-        if(mode==="login"){const {data,error}=await db.auth.signInWithPassword({email:email.trim(),password});if(error)throw error;if(data.user){setUser({email:data.user.email||"",logged:true});setPassword("");setOpen(false)}}
-        else{const {data,error}=await db.auth.signUp({email:email.trim(),password});if(error)throw error;setPassword("");if(data.session&&data.user){setUser({email:data.user.email||"",logged:true});setOpen(false)}else setMessage("가입 요청이 접수됐어요. 필요하다면 인증 이메일을 확인해 주세요.");}
-       }catch(error){
-         const m=error instanceof Error?error.message:"";
-         const code=error&&typeof error==="object"&&"code" in error?String(error.code):"";
-         setMessage(code==="invalid_credentials"||m.includes("Invalid login credentials")?"이메일 또는 비밀번호가 올바르지 않아요."
-          :code==="email_not_confirmed"?"이메일 인증을 완료한 후 로그인해 주세요."
-          :m.includes("Failed to fetch")?"인증 서버에 연결하지 못했어요. 네트워크를 확인해 주세요."
-          :m||"로그인에 실패했어요.");
-       }finally{setBusy(false)}
-      }}>
-       <label htmlFor="di-email">이메일</label><input id="di-email" type="email" autoComplete="email" value={email} maxLength={254} onChange={e=>setEmail(e.target.value)} required placeholder="name@example.com"/>
-       <label htmlFor="di-pass">비밀번호</label><input id="di-pass" type="password" autoComplete={mode==="login"?"current-password":"new-password"} minLength={mode==="signup"?8:undefined} value={password} onChange={e=>setPassword(e.target.value)} required/>
-       {message&&<p className="di-msg" role="status">{message}</p>}
-       <button className="di-submit" type="submit" disabled={busy}>{busy?"처리 중…":mode==="login"?"로그인":"Drawing ID 생성"}</button>
-      </form></>}
-    {user.logged&&message&&<p className="di-msg" role="status">{message}</p>}
-    <p className="di-foot">기존 Drawing Verse 계정이 그대로 사용됩니다. 다른 사이트는 같은 계정으로 각각 로그인해야 해요.</p>
-   </section>
-  </div>}
- </div>
+import { useState, useEffect } from "react";
+import { ChevronDown } from "lucide-react";
+import { isPreview } from "../lib/ecosystem";
+import { useDrawingIdentity } from "./DrawingIdentityState";
+import { Modal } from "./Primitives";
+import { art } from "../lib/musicProvider";
+
+export default function DrawingIdAuth() {
+  const { auth, user } = useDrawingIdentity();
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("drawing_id") === "failed") {
+      setMessage("Drawing ID 연결에 실패했어요. 다시 로그인해 주세요.");
+      setOpen(true);
+    }
+  }, []);
+  return (
+    <>
+      <button
+        type="button"
+        className="avatar"
+        aria-label="프로필 및 Drawing ID"
+        title={user?.nickname ?? "Drawing ID"}
+        onClick={() => {
+          setMessage("");
+          setOpen(true);
+        }}
+      >
+        <span
+          style={{ backgroundImage: `url("${user?.avatar ?? art("avatar")}"),url("${art("avatar")}")` }}
+        />
+        <ChevronDown size={16} />
+      </button>
+      {open && (
+        <Modal
+          className="account"
+          title="Drawing ID"
+          close={() => {
+            if (!busy) setOpen(false);
+          }}
+        >
+          {!auth ? (
+            <p>
+              {isPreview
+                ? "게스트 미리보기예요. 로그인 없이 모든 데모곡을 감상할 수 있어요."
+                : "Drawing ID에 연결할 수 없어 게스트로 이용 중이에요."}
+            </p>
+          ) : user ? (
+            <>
+              <h3>{user.nickname || "Drawing ID 사용자"}</h3>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await auth.signOut();
+                    setOpen(false);
+                  } catch {
+                    setMessage("로그아웃하지 못했어요. 다시 시도해 주세요.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                이 서비스에서 로그아웃
+              </button>
+            </>
+          ) : (
+            <>
+              {process.env.NEXT_PUBLIC_DRAWING_SSO_ENABLED === "true" && (
+                <a className="secondary" href="/api/drawing-id/start">
+                  Drawing ID로 계속하기
+                </a>
+              )}
+              <div className="chips">
+                {(["login", "signup"] as const).map((option) => (
+                  <button
+                    type="button"
+                    key={option}
+                    aria-pressed={mode === option}
+                    disabled={busy}
+                    onClick={() => {
+                      setMode(option);
+                      setMessage("");
+                    }}
+                  >
+                    {option === "login" ? "로그인" : "회원가입"}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (busy) return;
+                  const form = new FormData(e.currentTarget);
+                  setBusy(true);
+                  setMessage("");
+                  try {
+                    const result = await auth.authenticate(
+                      mode,
+                      String(form.get("email")).trim(),
+                      String(form.get("password")),
+                    );
+                    if (result === "confirm") setMessage("이메일에서 가입 확인을 마쳐 주세요.");
+                    else setOpen(false);
+                  } catch {
+                    setMessage(
+                      mode === "login"
+                        ? "이메일과 비밀번호 또는 네트워크 연결을 확인해 주세요."
+                        : "가입에 실패했어요. 입력한 정보와 연결 상태를 확인해 주세요.",
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <label>
+                  이메일
+                  <input required type="email" name="email" autoComplete="email" maxLength={254} />
+                </label>
+                <label>
+                  비밀번호
+                  <input
+                    required
+                    type="password"
+                    name="password"
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    minLength={mode === "signup" ? 8 : undefined}
+                  />
+                </label>
+                <button className="primary" type="submit" disabled={busy}>
+                  {busy ? "처리 중…" : mode === "login" ? "로그인" : "Drawing ID 만들기"}
+                </button>
+              </form>
+            </>
+          )}
+          {message && <output>{message}</output>}
+          <p className="muted">
+            보관함과 재생 위치는 이 브라우저에서 Drawing ID별로 분리돼요. 게스트 기록은 로그인 계정으로 자동 이전되지 않아요. 서버 동기화 및 기기 내 데이터 암호화는 지원하지 않아요.
+          </p>
+        </Modal>
+      )}
+    </>
+  );
 }

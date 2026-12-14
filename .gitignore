@@ -6,3 +6,6 @@ out/
 !.env.example
 *.tsbuildinfo
 .DS_Store
+
+# Synthesized from lib/demoTracks.ts
+/public/demo/

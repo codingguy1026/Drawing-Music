@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, Heart, Play, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Heart, Play, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
 import AlbumArt from "./AlbumArt";
 import type { DemoTrack } from "../lib/demoTracks";
 import {
@@ -87,10 +87,10 @@ export default function VibeDiscovery({ tracks, liked, recent, onPlay, onLike }:
   };
 
   const sliders: { field: keyof VibeProfile; name: string; min: number; max: number; step: number; value: string }[] = [
-    { field: "bpm", name: "템포", min: 60, max: 180, step: 1, value: Math.round(profile.bpm) + " BPM" },
-    { field: "energy", name: "에너지", min: 0, max: 1, step: 0.01, value: Math.round(profile.energy * 100) + "%" },
-    { field: "danceability", name: "리듬감", min: 0, max: 1, step: 0.01, value: Math.round(profile.danceability * 100) + "%" },
-    { field: "valence", name: "밝기", min: 0, max: 1, step: 0.01, value: Math.round(profile.valence * 100) + "%" },
+    { field: "bpm", name: "템포", min: 60, max: 180, step: 1, value: `${Math.round(profile.bpm)} BPM` },
+    { field: "energy", name: "에너지", min: 0, max: 1, step: 0.01, value: `${Math.round(profile.energy * 100)}%` },
+    { field: "danceability", name: "리듬감", min: 0, max: 1, step: 0.01, value: `${Math.round(profile.danceability * 100)}%` },
+    { field: "valence", name: "밝기", min: 0, max: 1, step: 0.01, value: `${Math.round(profile.valence * 100)}%` },
   ];
 
   return (
@@ -98,11 +98,10 @@ export default function VibeDiscovery({ tracks, liked, recent, onPlay, onLike }:
       <div className="vibe-shell">
         <div className="vibe-head">
           <div>
-            <span className="vibe-eyebrow"><Sparkles size={14} /> THE 2025 LAB, REIMAGINED</span>
-            <h2 id="vibe-title">너의 취향으로, 음악을 그리다.</h2>
-            <p>2025년의 추천 실험실을 2026년 플레이어에 연결했어요.</p>
+            <span className="vibe-eyebrow"><Sparkles size={14} /> TASTE STUDIO</span>
+            <h2 id="vibe-title">취향 스튜디오</h2>
+            <p>템포와 분위기에 맞춰 데모곡을 추천해요.</p>
           </div>
-          <span className="vibe-edition">DM <span>25</span> × <span>26</span></span>
         </div>
 
         <div className="vibe-grid">
@@ -131,10 +130,10 @@ export default function VibeDiscovery({ tracks, liked, recent, onPlay, onLike }:
           <div className="vibe-results">
             <div className="vibe-results-head">
               <div><strong>DISCOVER YOUR SOUND</strong><small>지금 들을 수 있는 데모 3곡</small></div>
-              <div className="vibe-tabs" aria-label="음악 추천 방식">
+              <fieldset className="vibe-tabs" aria-label="음악 추천 방식">
                 <button type="button" aria-pressed={mode === "forYou"} className={mode === "forYou" ? "active" : ""} onClick={() => setMode("forYou")}>For You</button>
                 <button type="button" aria-pressed={mode === "fresh"} className={mode === "fresh" ? "active" : ""} onClick={() => setMode("fresh")}>새로운 발견</button>
-              </div>
+              </fieldset>
             </div>
 
             <div className="vibe-rec-list">
@@ -154,7 +153,7 @@ export default function VibeDiscovery({ tracks, liked, recent, onPlay, onLike }:
                     <div className="vibe-rec-actions">
                       <div className="vibe-match"><b>{score}%</b><small>취향 적합도</small></div>
                       <div className="vibe-action-buttons">
-                        <button type="button" className="vibe-listen" onClick={() => onPlay(track)} aria-label={track.title + " 재생"}><Play size={15} fill="currentColor"/> 듣기</button>
+                        <button type="button" className="vibe-listen" onClick={() => onPlay(track)} aria-label={`${track.title} 재생`}><Play size={15} fill="currentColor"/> 듣기</button>
                         <button type="button" className={isLiked ? "vibe-like active" : "vibe-like"} aria-label={track.title + (isLiked ? " 좋아요 취소" : " 좋아요 및 취향 학습")} aria-pressed={isLiked} onClick={() => likeTrack(track)}>
                           <Heart size={17} fill={isLiked ? "currentColor" : "none"} />
                         </button>
@@ -167,7 +166,7 @@ export default function VibeDiscovery({ tracks, liked, recent, onPlay, onLike }:
             </div>
             <div className="vibe-results-foot">
               <span>추천 점수는 데모의 BPM·장르·분위기를 바탕으로 한 간단한 취향 계산입니다. AI 음원 분석이나 실제 청취 데이터가 아니에요.</span>
-              <a href="#discover">전체 데모 보기 <ArrowUpRight size={15}/></a>
+              <a href="#/discover">전체 데모 보기</a>
             </div>
           </div>
         </div>

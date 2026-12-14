@@ -8,6 +8,7 @@
  * Prefer Vercel environment variables in production for easier key rotation.
  */
 export const publicAuthConfig = (() => {
+  if (process.env.NEXT_PUBLIC_MUSIC_PREVIEW==="true") return null;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
   if (url || publishableKey) {

@@ -113,7 +113,7 @@ export default function ListeningRooms({track,progress,playing,onRemotePlayback}
   void publish();
   const timer=window.setInterval(()=>{void publish()},2000);
   return()=>window.clearInterval(timer);
- },[current?.id,current?.host_id,userId]);
+ },[current,userId]);
 
  // Guests explicitly opt into the room; synchronize their own locally synthesized demo.
  useEffect(()=>{
@@ -136,7 +136,7 @@ export default function ListeningRooms({track,progress,playing,onRemotePlayback}
   void poll();
   const timer=window.setInterval(()=>{void poll()},2200);
   return()=>{alive=false;window.clearInterval(timer)};
- },[current?.id,current?.host_id,userId,onRemotePlayback]);
+ },[current,userId,onRemotePlayback]);
 
  // The host can moderate participation; only pseudonymous participant IDs appear.
  useEffect(()=>{
@@ -149,14 +149,14 @@ export default function ListeningRooms({track,progress,playing,onRemotePlayback}
   void poll();
   const timer=window.setInterval(()=>{void poll()},5000);
   return()=>{alive=false;window.clearInterval(timer)};
- },[current?.id,current?.host_id,userId]);
+ },[current,userId]);
  const kick=async(target:string)=>{
   if(!db||!current||!userId||current.host_id!==userId||target===userId)return;
   const {error}=await db.from("dm_room_members").delete().eq("room_id",current.id).eq("user_id",target);
   if(error)setMessage("참가자를 내보내지 못했어요.");
   else setMembers(prev=>prev.filter(m=>m.user_id!==target));
  };
- if(!db)return <p role="status">Drawing ID 연결 설정이 없어 음악 방을 이용할 수 없어요.</p>;
+ if(!db)return <output>Drawing ID 연결 설정이 없어 음악 방을 이용할 수 없어요.</output>;
  return <section className="dm-room-shell" aria-label="함께 듣기">
   <header><h2><Users size={21}/> 함께 듣기</h2><p>로그인한 사람이 본인의 기기에서 같은 오리지널 데모곡을 재생해요. 음원 전송이나 사용자 프로필 공개는 하지 않아요.</p></header>
   {!userId?<p className="dm-feedback">참여하려면 먼저 화면 상단의 Drawing ID로 로그인해 주세요.</p>:
@@ -179,6 +179,6 @@ export default function ListeningRooms({track,progress,playing,onRemotePlayback}
      <button type="button" disabled={!consent||busy} onClick={()=>void join(room)}>참여</button>
     </article>):<p className="dm-feedback">현재 열려 있는 음악 방이 없어요. 첫 번째 방을 만들어 보세요.</p>}
    </>}
-  {message&&<p role="status" className="dm-feedback">{message}</p>}
+  {message&&<output className="dm-feedback">{message}</output>}
  </section>;
 }
