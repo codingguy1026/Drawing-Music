@@ -1,6 +1,7 @@
 import { AudioLines, ListPlus } from "lucide-react";
 import { displayTime } from "../lib/demoTracks";
 import { matchingTracks } from "../lib/musicProvider";
+import { PlaybackInfo } from "./NowPlayingPanel";
 import AlbumArt from "./AlbumArt";
 import { useMusic } from "./MusicState";
 import { IconButton, PlayGlyph } from "./Primitives";
@@ -9,17 +10,8 @@ export function DmeCatalog({ genre, mood }: { genre: string; mood: string }) {
   const { dme, dmeError, quality, selectQuality, engine, current, running, term } = useMusic();
   if (!process.env.NEXT_PUBLIC_DME_ORIGIN) return null;
   if (dmeError)
-    return (
-      <output className="muted">
-        DME에 연결할 수 없어요. Studio 데모는 계속 들을 수 있어요.
-      </output>
-    );
-  if (!dme)
-    return (
-      <output className="muted">
-        DME 카탈로그를 불러오는 중…
-      </output>
-    );
+    return <output className="muted">DME에 연결할 수 없어요. Studio 데모는 계속 들을 수 있어요.</output>;
+  if (!dme) return <output className="muted">DME 카탈로그를 불러오는 중…</output>;
   const results = matchingTracks(dme.tracks, term, genre, mood).filter((track) => dme.resolve(track.id));
   return (
     <section className="block" aria-label="DME 음원">
@@ -36,6 +28,7 @@ export function DmeCatalog({ genre, mood }: { genre: string; mood: string }) {
           </button>
         ))}
       </div>
+      {current.id.startsWith("dme:") && <PlaybackInfo />}
       {!results.length && <p className="muted">현재 조건에서 재생할 수 있는 DME 음원이 없어요.</p>}
       <div className="songs">
         {results.map((track, index) => {

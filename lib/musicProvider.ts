@@ -1,7 +1,11 @@
 import { DEMO_TRACKS, type DemoTrack } from "./demoTracks.ts";
 
+import type { Ticket } from "./vendor/drawing-media.ts";
+
 export interface PlaybackSource {
-  url: string;
+  url?: string;
+  authorize?: (signal: AbortSignal) => Promise<Ticket>;
+  loadPeaks?: (signal: AbortSignal) => Promise<number[]>;
   crossOrigin?: "anonymous";
   peaks?: string;
   origin: string;
@@ -10,7 +14,11 @@ export interface PlaybackSource {
 }
 
 // A remote recording need not contain a Studio score or an editorial tempo.
-export type PlayableTrack = Omit<DemoTrack, "notes" | "bpm"> & { bpm?: number; coverUrl?: string };
+export type PlayableTrack = Omit<DemoTrack, "notes" | "bpm"> & {
+  bpm?: number;
+  coverUrl?: string;
+  loadCover?: (signal: AbortSignal) => Promise<Blob>;
+};
 
 export interface MusicProvider {
   readonly tracks: readonly PlayableTrack[];

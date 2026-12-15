@@ -167,6 +167,16 @@ export function PlaybackError() {
     </div>
   ) : null;
 }
+export function PlaybackInfo() {
+  const { variant } = usePlayback();
+  if (!variant) return null;
+  return (
+    <p className="muted" data-dme-quality={variant.profile}>
+      AAC · {variant.profile === "high" ? "High" : "Standard"} · 실측 {Math.round(variant.bitrate / 1000)}{" "}
+      kbps (목표 {Math.round(variant.target_bitrate / 1000)} kbps) · {variant.sample_rate / 1000} kHz
+    </p>
+  );
+}
 export function Waveform() {
   const { current, engine } = useMusic();
   const { time } = usePlayback();
@@ -175,8 +185,13 @@ export function Waveform() {
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal, credentials: "omit", redirect: "error" })
-      .then((r) => r.json())
+    const load = engine.source(current.id)?.loadPeaks;
+    const request = load
+      ? load(controller.signal)
+      : fetch(url, { signal: controller.signal, credentials: "omit", redirect: "error" }).then((r) =>
+          r.json(),
+        );
+    request
       .then((data) => {
         if (!Array.isArray(data) || !data.every((v) => typeof v === "number" && v >= 0 && v <= 100))
           throw Error();
@@ -186,7 +201,7 @@ export function Waveform() {
         if (!controller.signal.aborted) setResult({ id: current.id, values: [] });
       });
     return () => controller.abort();
-  }, [url, current.id]);
+  }, [url, current.id, engine]);
   if (!url) return <p className="muted">이 곡을 더 이상 재생할 수 없어요.</p>;
   if (result?.id !== current.id) return <output className="muted">파형을 불러오는 중…</output>;
   if (!result.values.length) return <p className="muted">이 곡의 파형을 불러올 수 없어요.</p>;
@@ -310,6 +325,7 @@ export function NowPlayingPanel() {
                   .filter(Boolean)
                   .join(" · ")}
               </p>
+              <PlaybackInfo />
               <p className="muted">{engine.source(current.id)?.license}</p>
               {studio.resolve(current.id) && (
                 <>
@@ -382,6 +398,7 @@ export function FullPlayer() {
                 .filter(Boolean)
                 .join(" · ")}
             </p>
+            <PlaybackInfo />
             <p className="muted">{engine.source(current.id)?.license}</p>
             <button type="button" className="secondary" onClick={() => engine.seek(0)}>
               <RotateCcw size={16} />

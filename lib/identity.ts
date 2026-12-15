@@ -39,3 +39,14 @@ export function getIdentity(): DrawingIdentity | null {
     },
   };
 }
+
+// Opt-in only for a reviewed DME origin using the same Drawing ID issuer.
+// The gateway revalidates the signed token, including subject and audience.
+export async function mediaAccessToken(account: string) {
+  if (!publicAuthConfig) throw new Error("Drawing ID unavailable");
+  const { auth } = createBrowserClient(publicAuthConfig.url, publicAuthConfig.publishableKey);
+  const { data, error } = await auth.getSession();
+  if (error || !data.session || data.session.user.id !== account)
+    throw new Error("Drawing ID session changed");
+  return data.session.access_token;
+}

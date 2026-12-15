@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { mediaAccessToken } from "../lib/identity";
 import { AudioEngine } from "../lib/audioEngine";
 import { loadLibrary, storeLibrary, type Library } from "../lib/library";
 import { DmeProvider, type DmeQuality } from "../lib/dmeProvider";
@@ -69,7 +70,13 @@ function useWorkspace(account: string | null) {
     let active = true;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 10000);
-    DmeProvider.load(origin, { signal: controller.signal })
+    DmeProvider.load(origin, {
+      signal: controller.signal,
+      token:
+        account && process.env.NEXT_PUBLIC_DME_DRAWING_ID === "true"
+          ? () => mediaAccessToken(account)
+          : undefined,
+    })
       .then((provider) => {
         if (!active) return;
         engine.attach(provider);
@@ -84,7 +91,7 @@ function useWorkspace(account: string | null) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [engine]);
+  }, [engine, account]);
   function selectQuality(value: DmeQuality) {
     if (!dme || quality === value) return;
     dme.setQuality(value);

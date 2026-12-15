@@ -1,3 +1,5 @@
+"use client";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import { art, type PlayableTrack } from "../lib/musicProvider";
 
@@ -23,10 +25,31 @@ export default function AlbumArt({
   compact?: boolean;
   playing?: boolean;
 }) {
-  if (track.coverUrl) {
+  const [cover, setCover] = useState<{ id: string; src: string }>();
+  useEffect(() => {
+    if (!track.loadCover) return;
+    const controller = new AbortController();
+    let src: string | undefined;
+    track
+      .loadCover(controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        src = URL.createObjectURL(blob);
+        setCover({ id: track.id, src });
+      })
+      .catch(() => {
+        /* Local artwork stays visible if access expires. */
+      });
+    return () => {
+      controller.abort();
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [track]);
+  const url = track.coverUrl ?? (cover?.id === track.id ? cover.src : undefined);
+  if (url) {
     return (
       <Image
-        src={track.coverUrl}
+        src={url}
         className={`art ${className}`}
         alt=""
         width={508}

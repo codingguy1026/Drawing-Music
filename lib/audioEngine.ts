@@ -1,8 +1,9 @@
+import { MediaError, type Variant } from "./vendor/drawing-media.ts";
 import { art, studio, type MusicProvider } from "./musicProvider.ts";
 import { enqueueNext, restorePlayer, shuffleOrder, stepQueue, type SavedPlayer } from "./queue.ts";
 
 type Status = "paused" | "loading" | "playing" | "error";
-type Playback = SavedPlayer & { status: Status; error: string };
+type Playback = SavedPlayer & { status: Status; error: string; variant?: Variant };
 import { scopedStorageKey } from "./storageScope.ts";
 const actions = [
   "play",
@@ -23,6 +24,10 @@ export class AudioEngine {
   private context?: AudioContext;
   private master?: GainNode;
   private command = 0;
+  private pending?: AbortController;
+  private grantDeadline = 0;
+  private renewing = false;
+  private retries = 0;
   private subscribers = new Set<() => void>();
   private lastSave = 0;
   private snapshot: Playback;
@@ -30,7 +35,12 @@ export class AudioEngine {
   private storageError: () => void;
   private storageEnabled = false;
   private readonly storageKey: string;
-  constructor(recent: (id: string) => void, storageError: () => void, provider = studio, account: string | null = null) {
+  constructor(
+    recent: (id: string) => void,
+    storageError: () => void,
+    provider = studio,
+    account: string | null = null,
+  ) {
     this.storageKey = scopedStorageKey("player:v2", account);
     this.provider = provider;
     this.ids = provider.tracks.map((track) => track.id);
@@ -91,6 +101,7 @@ export class AudioEngine {
       this.storageEnabled = false;
       window.removeEventListener("pagehide", this.save);
       this.command++;
+      this.pending?.abort();
       if (this.audio) {
         const audio = this.audio;
         this.audio = undefined;
@@ -185,7 +196,7 @@ export class AudioEngine {
     this.audio = audio;
     this.applyVolume();
     audio.onplaying = () => {
-      if (audio !== this.audio || audio.paused) return;
+      if (audio !== this.audio || audio.paused || this.renewing) return;
       this.update({ status: "playing", error: "" });
       this.recent(this.snapshot.id);
       this.syncMedia();
@@ -200,82 +211,120 @@ export class AudioEngine {
       }
     };
     audio.onended = () => {
-      if (audio === this.audio && audio.ended) this.advance(true);
+      if (audio === this.audio && audio.ended && !this.renewing) this.advance(true);
     };
     audio.ontimeupdate = () => {
-      if (audio !== this.audio || audio.readyState < 1 || audio.seeking || audio.ended) return;
+      if (this.renewing || audio !== this.audio || audio.readyState < 1 || audio.seeking || audio.ended)
+        return;
       this.update(
         { time: Math.min(this.duration(this.snapshot.id), audio.currentTime) },
         Date.now() - this.lastSave > 2500,
       );
     };
     audio.onerror = () => {
-      if (audio === this.audio && audio.error) this.fail();
+      if (audio === this.audio && audio.error && !this.renewing && this.snapshot.status !== "error") {
+        if (
+          this.source(this.snapshot.id)?.authorize &&
+          this.retries < 1 &&
+          this.snapshot.status !== "paused"
+        ) {
+          this.retries++;
+          void this.playAt(this.snapshot.id, this.snapshot.time);
+        } else this.fail();
+      }
     };
     return audio;
   }
   private fail(error?: unknown) {
+    this.renewing = false;
+    this.command++;
+    this.pending?.abort();
     this.audio?.pause();
     const blocked = error instanceof Error && error.name === "NotAllowedError";
     this.update({
       status: "error",
-      error: blocked
-        ? "브라우저가 자동 재생을 차단했어요. 재생을 눌러 주세요."
-        : "음원을 재생하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",
+      variant: undefined,
+      error:
+        error instanceof MediaError && [401, 403, 404].includes(error.status)
+          ? "재생 권한이 없거나 만료됐어요. 로그인과 음원 공개 상태를 확인해 주세요."
+          : blocked
+            ? "브라우저가 자동 재생을 차단했어요. 재생을 눌러 주세요."
+            : "음원을 재생하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",
     });
     this.syncMedia();
   }
   play = (id = this.snapshot.id, position = this.snapshot.time) => {
+    this.retries = 0;
+    void this.playAt(id, position);
+  };
+  private async playAt(id: string, position: number) {
     const cmd = ++this.command;
+    this.pending?.abort();
+    const controller = new AbortController();
+    this.pending = controller;
     const source = this.source(id);
     if (!source?.allowed.stream) {
-      this.fail();
+      this.fail(new MediaError(403, "unavailable"));
       return;
     }
     const time = position >= this.duration(id) ? 0 : Math.max(0, position);
-    const replace =
-      !this.audio ||
-      this.snapshot.id !== id ||
-      this.snapshot.status === "error" ||
-      this.audio.error ||
-      this.audio.getAttribute("src") !== source.url;
-    this.update({ id, time, status: "loading", error: "" });
+    const changed = this.snapshot.id !== id || this.snapshot.status === "error";
+    this.renewing = !!source.authorize;
+    this.update({ id, time, status: "loading", error: "", variant: undefined });
     try {
       const audio = this.audio ?? this.makeAudio();
-      if (replace) {
-        audio.crossOrigin = source.crossOrigin ?? null;
-        audio.src = source.url;
-      }
-      if (replace || Math.abs(audio.currentTime - time) > 0.1) audio.currentTime = time;
-      if (this.context?.state === "suspended") {
+      if (this.context?.state === "suspended")
         void this.context.resume().catch((error) => {
           if (cmd === this.command) this.fail(error);
         });
+      let url = source.url;
+      this.grantDeadline = 0;
+      if (source.authorize) {
+        audio.pause();
+        const grant = await source.authorize(controller.signal);
+        if (cmd !== this.command) return;
+        url = grant.url;
+        this.grantDeadline = grant.expiresAt;
+        this.update({ variant: grant.variant }, false);
       }
-      void audio
-        .play()
-        .then(() => {
-          // Browsers may resolve play() without another playing event on the same song.
-          if (cmd === this.command && !audio.paused && this.snapshot.status === "loading") {
-            this.update({ status: "playing", error: "" });
-            this.recent(id);
-            this.syncMedia();
-          }
-        })
-        .catch((error) => {
-          if (cmd === this.command) this.fail(error);
-        });
+      if (!url) throw new MediaError(403, "unavailable");
+      const replace = changed || audio.error || audio.getAttribute("src") !== url;
+      if (replace) {
+        audio.crossOrigin = source.crossOrigin ?? null;
+        audio.src = url;
+      }
+      // A seek made while authorization was pending belongs to the new track.
+      const resume = this.snapshot.time;
+      if (replace || Math.abs(audio.currentTime - resume) > 0.1) audio.currentTime = resume;
+      this.renewing = false;
+      await audio.play();
+      if (cmd === this.command && !audio.paused && this.snapshot.status === "loading") {
+        this.update({ status: "playing", error: "" });
+        this.recent(id);
+        this.syncMedia();
+      }
     } catch (error) {
-      if (cmd === this.command) this.fail(error);
+      if (cmd !== this.command) return;
+      const transient =
+        error instanceof MediaError
+          ? [0, 429, 500, 502, 503, 504].includes(error.status)
+          : error instanceof Error && ["NetworkError", "NotSupportedError"].includes(error.name);
+      if (source.authorize && transient && this.retries < 1) {
+        this.retries++;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (cmd === this.command) void this.playAt(id, this.snapshot.time);
+      } else this.fail(error);
     }
-  };
+  }
   pause = () => {
     this.command++;
+    this.pending?.abort();
     this.audio?.pause();
     this.update({
       status: "paused",
-      time: this.audio?.readyState ? this.audio.currentTime : this.snapshot.time,
+      time: !this.renewing && this.audio?.readyState ? this.audio.currentTime : this.snapshot.time,
     });
+    this.renewing = false;
     this.syncMedia();
   };
   toggle = () => {
@@ -283,11 +332,12 @@ export class AudioEngine {
     else this.play();
   };
   start = (id: string, ids?: string[]) => {
-    const candidates = ids ?? (this.ids.includes(id) ? this.ids : this.additional?.tracks.map((t) => t.id) ?? []);
+    const candidates =
+      ids ?? (this.ids.includes(id) ? this.ids : (this.additional?.tracks.map((t) => t.id) ?? []));
     const original = [...new Set(candidates.filter((item) => this.track(item)))];
     if (!original.includes(id)) return;
     if (!this.source(id)?.allowed.stream) {
-      this.fail();
+      this.fail(new MediaError(403, "unavailable"));
       return;
     }
     this.update({ original, order: this.snapshot.shuffled ? shuffleOrder(original, id) : original }, false);
@@ -322,7 +372,12 @@ export class AudioEngine {
   seek = (value: number) => {
     if (!Number.isFinite(value)) return;
     const time = Math.max(0, Math.min(value, this.duration(this.snapshot.id)));
-    if (this.audio) this.audio.currentTime = time;
+    if (!this.renewing && this.grantDeadline && Date.now() >= this.grantDeadline) {
+      if (this.snapshot.status === "playing" || this.snapshot.status === "loading") {
+        this.play(this.snapshot.id, time);
+        return;
+      }
+    } else if (this.audio && !this.renewing) this.audio.currentTime = time;
     this.update({ time });
     this.syncMedia();
   };
